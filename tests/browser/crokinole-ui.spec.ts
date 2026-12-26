@@ -810,3 +810,31 @@ test("Home PLAY tiles repeat, pause and respect reduced motion", async ({
     fullPage: true,
   });
 });
+
+test("a scorer change invalidates an open zero-round confirmation even after scoring returns", async ({
+  page,
+}) => {
+  const fixture = await installFixture(page);
+  await page.goto("/family/crokinole/new");
+  await page.getByRole("button", { name: "Start game", exact: true }).click();
+  const noScore = page.getByRole("button", { name: "No Score", exact: true });
+  await noScore.click();
+  const dialog = page.getByRole("dialog", { name: "No score for Round 1?" });
+  await expect(dialog).toBeVisible();
+  fixture.shared.access[fixture.game().definition.id].generation += 2;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(dialog.getByRole("alert")).toContainText("Review the latest");
+  await expect(
+    dialog.getByRole("button", { name: "No Score", exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(fixture.game().rounds).toHaveLength(0);
+  await noScore.click();
+  await dialog.getByRole("button", { name: "No Score", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Add Round 2", exact: true }),
+  ).toBeVisible();
+  expect(fixture.game().rounds).toHaveLength(1);
+});

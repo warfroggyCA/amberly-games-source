@@ -1079,3 +1079,56 @@ it.each([true, false])(
     );
   },
 );
+
+it.each(["scorer", "draft", "scores", "same"])(
+  "rechecks the reviewed Crokinole entry after a concurrent %s refresh",
+  async (kind) => {
+    const s = store();
+    await s.load("game");
+    const next = state();
+    const command = {
+      id: "save",
+      type: "record_round",
+      expectedRevision: 0,
+      roundId: "round-1",
+      entries: [
+        { participantId: "a", rawScore: 0 },
+        { participantId: "b", rawScore: 0 },
+      ],
+    } as const;
+    if (kind === "scorer") next.access.game.generation += 2;
+    if (kind === "draft")
+      next.draft = {
+        revision: 1,
+        baseRevision: 0,
+        generation: 1,
+        values: { a: "50" },
+        editingRoundId: null,
+      };
+    if (kind === "scores")
+      next.games = [
+        applyCrokinoleCommand(game, {
+          ...command,
+          id: "somebody-else",
+          entries: [...command.entries],
+        }),
+      ];
+    request
+      .mockResolvedValueOnce(next)
+      .mockRejectedValueOnce(new Error("Round reached server"));
+    const updating = s.refresh("game");
+    const saving = s.command("game", {
+      ...command,
+      entries: [...command.entries],
+    });
+    await expect(saving).rejects.toThrow(
+      kind === "same" ? "Round reached server" : /Review the latest/,
+    );
+    await updating;
+    expect(
+      request.mock.calls.filter((c) => c[1]?.operation?.type === "command"),
+    ).toHaveLength(kind === "same" ? 1 : 0);
+    if (kind === "draft")
+      expect(s.getSnapshot().drafts.game.values.a).toBe("50");
+  },
+);

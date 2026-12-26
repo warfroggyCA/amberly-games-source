@@ -17,7 +17,10 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { createCrokinoleStore } from "../lib/crokinole-store";
+import {
+  createCrokinoleStore,
+  crokinoleReviewKey,
+} from "../lib/crokinole-store";
 import { crokinoleSaveStatus } from "../lib/save-status";
 import {
   familyRequest,
@@ -121,6 +124,7 @@ export function FamilyHub({
     pathname === "/family/settings";
   const access = gameId ? state.access[gameId] : undefined;
   const draft = gameId ? state.drafts[gameId] : undefined;
+  const reviewKey = crokinoleReviewKey(game, access?.generation, draft);
   const locked = state.busy || state.pending || state.displaced || working;
   const canScore =
     state.creationEnabled &&
@@ -657,6 +661,7 @@ export function FamilyHub({
               )}
               palette={state.palette?.colours ?? []}
               match={game}
+              reviewKey={reviewKey}
               canScore={canScore}
               canCreate={
                 state.creationEnabled &&
@@ -692,7 +697,9 @@ export function FamilyHub({
                 );
                 router.push(`/family/crokinole/${definition.id}`);
               }}
-              onCommand={(command) => store.command(gameId!, command)}
+              onCommand={(command) =>
+                store.command(gameId!, command, reviewKey)
+              }
               onSavePalette={async (colours, baseRevision) => {
                 await store.mutate({
                   type: "save-palette",

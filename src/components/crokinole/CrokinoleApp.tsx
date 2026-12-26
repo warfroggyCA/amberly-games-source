@@ -40,6 +40,7 @@ export type CrokinoleAppProps = {
   paletteRevision: number;
   match: CrokinoleGame | null;
   canScore: boolean;
+  reviewKey: string;
   canCreate: boolean;
   canManageEquipment: boolean;
   canPractice: boolean;
@@ -58,11 +59,18 @@ export type CrokinoleAppProps = {
   onHome: () => void;
   onMenu?: () => void;
 };
+type Change =
+  | { kind: "new-game" | "discard" }
+  | { kind: "edit"; round: CrokinoleRound }
+  | { kind: "score"; command: CrokinoleCommand }
+  | { kind: "undo"; last: CrokinoleRound }
+  | { kind: "end_early" | "resume" };
 type Confirmation = {
   title: string;
   message: string;
   action: string;
-  run: () => Promise<void>;
+  change: Change;
+  reviewed: string;
   reasonRequired?: boolean;
 };
 export function CrokinoleApp(props: CrokinoleAppProps) {
@@ -80,7 +88,8 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
   const lock = useRef(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [reason, setReason] = useState("");
-  const reasonRef = useRef("");
+  const changed =
+    confirmation && (!canScore || confirmation.reviewed !== props.reviewKey);
   const matrix = useRef<HTMLDivElement>(null);
   const previousRoundCount = useRef(-1);
   const needsRecovery = !!props.entryIssue;
@@ -172,10 +181,64 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
       setWorking(false);
     }
   }
-  function confirm(value: Confirmation) {
+  function confirm(value: Omit<Confirmation, "reviewed">) {
     setReason("");
-    reasonRef.current = "";
-    setConfirmation(value);
+    setError("");
+    setConfirmation({ ...value, reviewed: props.reviewKey });
+  }
+  async function submitScore(command: CrokinoleCommand) {
+    await onCommand(command);
+    setEntryOpen(false);
+    requestAnimationFrame(() =>
+      window.scrollTo({ top: 0, behavior: "instant" }),
+    );
+  }
+  async function applyChange(change: Change) {
+    if (!match || changed || pending || !canScore) return;
+    const explanation = reason.trim();
+    switch (change.kind) {
+      case "new-game":
+        return props.onNewGame();
+      case "discard":
+        onDraftChange({ values: {}, editingRoundId: null });
+        setEntryOpen(false);
+        return;
+      case "edit":
+        return beginEdit(change.round);
+      case "score":
+        return submitScore(
+          change.command.type === "correct_round_v2" &&
+            match.status !== "active"
+            ? { ...change.command, reason: explanation }
+            : change.command,
+        );
+      case "undo":
+        await onCommand({
+          id: crypto.randomUUID(),
+          type: "undo_round_v2",
+          expectedRevision: match.revision,
+          ...(match.status !== "active" ? { reason: explanation } : {}),
+        });
+        onDraftChange({
+          values: Object.fromEntries(
+            change.last.entries.map((e) => [
+              e.participantId,
+              String(e.rawScore),
+            ]),
+          ),
+          editingRoundId: null,
+        });
+        setEntryOpen(match.status !== "ended_early");
+        return;
+      case "end_early":
+      case "resume":
+        return onCommand({
+          id: crypto.randomUUID(),
+          type: change.kind,
+          expectedRevision: match.revision,
+          reason: explanation,
+        });
+    }
   }
   function change(id: string, value: string) {
     onDraftChange({
@@ -184,10 +247,6 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
     });
   }
   function openNew() {
-    if (draft?.editingRoundId) {
-      setEntryOpen(true);
-      return;
-    }
     setEntryOpen(true);
   }
   function recordNoScore(fromEntry = false) {
@@ -215,26 +274,20 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
         .filter(Boolean)
         .join(" "),
       action: "No Score",
-      run: async () => {
-        await onCommand(command);
-        setEntryOpen(false);
-        requestAnimationFrame(() =>
-          window.scrollTo({ top: 0, behavior: "instant" }),
-        );
-      },
+      change: { kind: "score", command },
     });
   }
+  function beginEdit(round: CrokinoleRound) {
+    onDraftChange({
+      values: Object.fromEntries(
+        round.entries.map((e) => [e.participantId, String(e.rawScore)]),
+      ),
+      editingRoundId: round.id,
+    });
+    setDetails(null);
+    setEntryOpen(true);
+  }
   function edit(round: CrokinoleRound) {
-    const begin = () => {
-      onDraftChange({
-        values: Object.fromEntries(
-          round.entries.map((e) => [e.participantId, String(e.rawScore)]),
-        ),
-        editingRoundId: round.id,
-      });
-      setDetails(null);
-      setEntryOpen(true);
-    };
     if (
       Object.values(draft?.values ?? {}).some((v) => v !== "") &&
       draft?.editingRoundId !== round.id
@@ -244,9 +297,9 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
         message:
           "There is an unfinished score entry. Opening this round for editing replaces that draft. Saved rounds are unchanged.",
         action: "Replace draft",
-        run: async () => begin(),
+        change: { kind: "edit", round },
       });
-    } else begin();
+    } else beginEdit(round);
   }
   async function saveRound() {
     if (!match || !valid || pending) return;
@@ -262,32 +315,25 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
     const excluded = correction?.excludedRoundIds ?? [];
     const high = entries.some((e) => e.rawScore > CROKINOLE_HIGH_SCORE);
     const ended = match.status !== "active";
-    const submit = async () => {
-      const command: CrokinoleCommand = editing
-        ? {
-            id: crypto.randomUUID(),
-            expectedRevision: match.revision,
-            type: "correct_round_v2",
-            roundId: editing.id,
-            entries,
-            excludedRoundIds: excluded,
-            acknowledgedHighScores: high,
-            ...(ended ? { reason: reasonRef.current.trim() } : {}),
-          }
-        : {
-            id: crypto.randomUUID(),
-            expectedRevision: match.revision,
-            type: "record_round",
-            roundId: crypto.randomUUID(),
-            entries,
-            acknowledgedHighScores: high,
-          };
-      await onCommand(command);
-      setEntryOpen(false);
-      requestAnimationFrame(() =>
-        window.scrollTo({ top: 0, behavior: "instant" }),
-      );
-    };
+    const command: CrokinoleCommand = editing
+      ? {
+          id: crypto.randomUUID(),
+          expectedRevision: match.revision,
+          type: "correct_round_v2",
+          roundId: editing.id,
+          entries,
+          excludedRoundIds: excluded,
+          acknowledgedHighScores: high,
+        }
+      : {
+          id: crypto.randomUUID(),
+          expectedRevision: match.revision,
+          type: "record_round",
+          roundId: crypto.randomUUID(),
+          entries,
+          acknowledgedHighScores: high,
+        };
+
     if (high || excluded.length || ended || allZero) {
       confirm({
         title: ended
@@ -317,11 +363,11 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
           .join(" "),
         action: editing ? "Save correction" : "Keep and save",
         reasonRequired: ended,
-        run: submit,
+        change: { kind: "score", command },
       });
     } else
       await run(
-        submit,
+        () => submitScore(command),
         editing ? "Round corrected. All totals recalculated." : "Round saved.",
       );
   }
@@ -334,23 +380,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
       message: `The last round will stop contributing to the match, and its values will reopen for correction.${hasDraft ? " This replaces your unfinished entry." : ""} Original entries remain in history.${match.status === "ended_early" ? " The match will remain ended early until you choose Resume match." : ""}`,
       action: "Undo round",
       reasonRequired: match.status !== "active",
-      run: async () => {
-        await onCommand({
-          id: crypto.randomUUID(),
-          expectedRevision: match.revision,
-          type: "undo_round_v2",
-          ...(match.status !== "active"
-            ? { reason: reasonRef.current.trim() }
-            : {}),
-        });
-        onDraftChange({
-          values: Object.fromEntries(
-            last.entries.map((e) => [e.participantId, String(e.rawScore)]),
-          ),
-          editingRoundId: null,
-        });
-        setEntryOpen(match.status !== "ended_early");
-      },
+      change: { kind: "undo", last },
     });
   }
   function participantName(p: CrokinoleDefinition["participants"][number]) {
@@ -455,7 +485,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                   message:
                     "This match stays in your history. Any unfinished match can be resumed later.",
                   action: "New game",
-                  run: async () => props.onNewGame(),
+                  change: { kind: "new-game" },
                 })
               }
             >
@@ -759,13 +789,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                         "Continue from the saved scores. If corrected scores already meet the finish condition, the match will complete with those results.",
                       action: "Resume match",
                       reasonRequired: true,
-                      run: () =>
-                        onCommand({
-                          id: crypto.randomUUID(),
-                          expectedRevision: match.revision,
-                          type: "resume",
-                          reason: reasonRef.current.trim(),
-                        }),
+                      change: { kind: "resume" },
                     })
                   }
                 >
@@ -793,13 +817,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                           "The current scores will be retained without declaring a winner. Unsaved round entries are not included.",
                         action: "End early",
                         reasonRequired: true,
-                        run: () =>
-                          onCommand({
-                            id: crypto.randomUUID(),
-                            expectedRevision: match.revision,
-                            type: "end_early",
-                            reason: reasonRef.current.trim(),
-                          }),
+                        change: { kind: "end_early" },
                       })
                     }
                   >
@@ -1023,10 +1041,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                   message:
                     "Only these unsaved entries will be cleared. Saved rounds stay unchanged.",
                   action: "Discard entry",
-                  run: async () => {
-                    onDraftChange({ values: {}, editingRoundId: null });
-                    setEntryOpen(false);
-                  },
+                  change: { kind: "discard" },
                 })
               }
             >
@@ -1045,8 +1060,15 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
           className="crokinole-dialog"
         >
           {needsRecovery && entryStatus}
-          <p className="crokinole-subtitle">{confirmation.message}</p>
-          {confirmation.reasonRequired && (
+          {changed && !working ? (
+            <p className="crokinole-error" role="alert">
+              The scores, scorer or entry changed. Review the latest scores
+              before trying again.
+            </p>
+          ) : (
+            <p className="crokinole-subtitle">{confirmation.message}</p>
+          )}
+          {!changed && confirmation.reasonRequired && (
             <label className="crokinole-field">
               Reason
               <textarea
@@ -1055,7 +1077,6 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                 value={reason}
                 onChange={(e) => {
                   setReason(e.target.value);
-                  reasonRef.current = e.target.value;
                 }}
               />
             </label>
@@ -1076,9 +1097,16 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
             <button
               className="button primary"
               disabled={
-                pending || (confirmation.reasonRequired && !reason.trim())
+                pending ||
+                !!changed ||
+                (confirmation.reasonRequired && !reason.trim())
               }
-              onClick={() => void run(confirmation.run, "Change saved.")}
+              onClick={() =>
+                void run(
+                  () => applyChange(confirmation.change),
+                  "Change saved.",
+                )
+              }
             >
               {pending && !needsRecovery ? "Saving…" : confirmation.action}
             </button>

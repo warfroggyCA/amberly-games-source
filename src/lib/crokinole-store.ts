@@ -93,6 +93,21 @@ const canonical = (value: unknown): string =>
 const sameEntry = (a: CrokinoleEntry, b: CrokinoleEntry) =>
   a.editingRoundId === b.editingRoundId &&
   canonical(a.values) === canonical(b.values);
+// A background acknowledgement may advance serverRevision without changing
+// what a scorer reviewed. Compare the entry itself, including a correction's target.
+export function crokinoleReviewKey(
+  game: CrokinoleGame | null | undefined,
+  generation: number | undefined,
+  draft: CrokinoleEntry | null | undefined,
+) {
+  return canonical([
+    game?.definition.id ?? null,
+    game?.revision ?? null,
+    generation ?? null,
+    draft?.editingRoundId ?? null,
+    draft?.values ?? {},
+  ]);
+}
 export function isCrokinoleEntry(v: unknown): v is CrokinoleEntry {
   return (
     object(v) &&
@@ -603,6 +618,9 @@ export function createCrokinoleStore(
               dirty: false,
             };
             delete conflicts[gameId];
+            // A reconciled clean entry is safe to use again after a handoff.
+            // Never resume a rejected dirty entry without review.
+            pausedSync.delete(gameId);
           }
         }
         // New ownership cannot submit a previous scorer's private draft.
@@ -949,10 +967,30 @@ export function createCrokinoleStore(
       editingRoundId: d.editingRoundId,
     });
   }
+  function reviewedEntry(gameId: string) {
+    return crokinoleReviewKey(
+      state.games.find((g) => g.definition.id === gameId),
+      state.access[gameId]?.generation,
+      state.drafts[gameId],
+    );
+  }
   async function command(
     gameId: string,
     command: Extract<CrokinoleOperation, { type: "command" }>["command"],
+    reviewed = reviewedEntry(gameId),
   ) {
+    function checkReview() {
+      const game = state.games.find((g) => g.definition.id === gameId);
+      if (
+        !state.creationEnabled ||
+        !state.access[gameId]?.canScore ||
+        game?.revision !== command.expectedRevision ||
+        reviewedEntry(gameId) !== reviewed
+      )
+        throw new Error(
+          "The scores, scorer or entry changed. Review the latest entry before saving.",
+        );
+    }
     clearTimeout(timer);
     if (draftDone) await draftDone;
     if (refreshDone) await refreshDone;
@@ -963,14 +1001,13 @@ export function createCrokinoleStore(
       );
     if (state.conflicts[gameId])
       throw new Error("Choose which draft to keep before saving.");
+    checkReview();
     await syncDraft(gameId);
+    if (refreshDone) await refreshDone;
+    checkReview();
     if (state.conflicts[gameId] || pausedSync.has(gameId))
       throw new Error("Review the latest entry before saving.");
     const access = state.access[gameId];
-    if (!access?.canScore)
-      throw new Error(
-        "Only this game's designated scorer can change its scores.",
-      );
     await mutate({
       type: "command",
       gameId,
