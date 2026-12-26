@@ -21,11 +21,15 @@ export function GameReplay({
   game,
   profiles,
   viewerPlayerId,
+  initialStep = 0,
+  onStep,
   onClose,
 }: {
   game: GameState;
   profiles: SavedPlayer[];
   viewerPlayerId?: string | null;
+  initialStep?: number;
+  onStep?: (index: number) => void;
   onClose: () => void;
 }) {
   const [record] = useState(game);
@@ -38,12 +42,15 @@ export function GameReplay({
   }, [speed]);
   const timeline = useMemo(() => gameReplay(record), [record]);
   const [position, setPosition] = useState({
-    index: 0,
+    index: Math.max(0, Math.min(timeline?.length ?? 0, initialStep)),
     playing: false,
     arrival: false,
     scored: true,
     epoch: 0,
   });
+  useEffect(() => {
+    onStep?.(position.index);
+  }, [position.index, onStep]);
   const frame = useMemo(
     () => timeline?.at(position.index) ?? null,
     [timeline, position.index],

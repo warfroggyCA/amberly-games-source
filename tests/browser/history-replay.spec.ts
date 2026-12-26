@@ -321,3 +321,29 @@ test("unchanged replay remains at the chosen step across conditional polls", asy
   await expect(page.getByRole("slider")).toHaveValue("1");
   expect(fixture.writes).toEqual([]);
 });
+
+test("replay clears on a dropped connection and resumes after an authorized retry", async ({
+  page,
+}) => {
+  const f = await setup(page);
+  await page.goto("/family/history");
+  await page.getByRole("button", { name: /^Replay Doug and Erin/ }).click();
+  const board = page.getByRole("region", { name: "Recorded game replay" });
+  await expect(board).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByRole("slider")).toHaveValue("1");
+  await page.route(/\/api\/family\?.*replay=1/, (route) => route.abort(), {
+    times: 1,
+  });
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Replay paused" }),
+  ).toBeVisible();
+  await expect(board).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry replay" }).click();
+  await expect(board).toBeVisible();
+  await expect(page.getByRole("slider")).toHaveValue("1");
+  expect(f.writes).toEqual([]);
+});
