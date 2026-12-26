@@ -5,6 +5,9 @@ export type ScorerSnapshot = ReturnType<typeof preview.getSnapshot> & {
   shared?: SharedState;
   unresolved?: boolean;
   scoringElsewhere?: boolean;
+  accessIssue?: "invitation" | "session" | "removed";
+  recoverableEntry?: boolean;
+  refreshError?: string | null;
   draftConflicts?: string[];
 };
 export type ScorerStore = {

@@ -1,4 +1,5 @@
 "use client";
+import { countLabel } from "../lib/score-labels";
 import { ScrabbleModeFilter } from "./ScrabbleModeFilter";
 import type { ScrabbleMode } from "../lib/scrabble-mode";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -138,6 +139,7 @@ export function LeadStandings({
     <section className="family-standings" aria-label="Scrabble lead rankings">
       <h3>Scrabble lead rankings</h3>
       <ScrabbleModeFilter
+        scope="Lead rankings"
         value={mode}
         onChange={(next) => {
           cancelLoad();
@@ -182,10 +184,15 @@ export function LeadStandings({
             refresh. Refresh checks all currently accessible history again.
           </p>
           <p role="status">
-            Coverage: {data.eligibleGames} qualifying of {data.completedGames}{" "}
-            completed games · {data.unavailableGames} unavailable histories ·{" "}
-            {data.excludedGames} excluded by ranking rules · {data.pendingGames}{" "}
-            pending verification.
+            Coverage: {data.eligibleGames} qualifying of{" "}
+            {countLabel(data.completedGames, "completed game")} ·{" "}
+            {countLabel(
+              data.unavailableGames,
+              "unavailable history",
+              "unavailable histories",
+            )}{" "}
+            · {data.excludedGames} excluded by ranking rules ·{" "}
+            {data.pendingGames} pending verification.
           </p>
           {data.pendingGames > 0 && (
             <p>
@@ -250,11 +257,11 @@ export function LeadStandings({
                       );
                     })}
                     <td>
-                      {r.eligibleGames}/{r.completedGames} games ·{" "}
-                      {r.eligibleTurns} eligible turns
+                      {r.eligibleGames}/{countLabel(r.completedGames, "game")} ·{" "}
+                      {countLabel(r.eligibleTurns, "eligible turn")}
                       <small className="standings-breakdown">
                         {r.eligibleGames
-                          ? `${r.regains} regains · ${r.tiedTurns} tied-top turns`
+                          ? `${countLabel(r.regains, "regain")} · ${countLabel(r.tiedTurns, "tied-top turn")}`
                           : "No qualifying history"}
                       </small>
                     </td>

@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel } from "../lib/score-labels";
 import { PlayerElapsedTime } from "./TurnTiming";
 import {
   readDirectionPreference,
@@ -39,6 +40,7 @@ import {
   boardPerspective,
   boardDirectionArrow,
   displayedSeat,
+  seatPrefixes,
   boardArrowStep,
 } from "../lib/board-perspective";
 import "./board-perspective.css";
@@ -52,7 +54,9 @@ function revealEntry(
   fitScreen: boolean,
   draft: Draft,
 ) {
-  const tile = workspace?.querySelector<HTMLElement>('[aria-selected="true"]');
+  const tile = workspace?.querySelector<HTMLElement>(
+    '.square[aria-selected="true"], .square[tabindex="0"]',
+  );
   const scroller = workspace?.querySelector<HTMLElement>(".board-scroll");
   if (!tile) return;
   if (!fitScreen || !scroller) {
@@ -124,6 +128,7 @@ export function BoardEditor({
   onRequestExtraTiles?: (placements: Placement[]) => void;
 }) {
   const perspective = boardPerspective(game.players, viewerPlayerId);
+  const prefixes = seatPrefixes(game, profiles);
   const [directionPreference] = useState(() =>
     privateTesting ? "auto" : readDirectionPreference(game.id),
   );
@@ -267,12 +272,34 @@ export function BoardEditor({
     };
   }, [focused, fitScreen]);
   useEffect(() => {
-    if (!focused || blank || review) return;
+    if ((!focused && !zoom) || blank || review) return;
+    if (game.status === "finalized") {
+      const frame = requestAnimationFrame(() => {
+        const scroll =
+          workspace.current?.querySelector<HTMLElement>(".board-scroll");
+        if (scroll)
+          scroll.scrollTo({
+            left: (scroll.scrollWidth - scroll.clientWidth) / 2,
+            top: (scroll.scrollHeight - scroll.clientHeight) / 2,
+            behavior: "instant",
+          });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     const frame = requestAnimationFrame(() =>
       revealEntry(workspace.current, fitScreen, current.current),
     );
     return () => cancelAnimationFrame(frame);
-  }, [focused, draft.row, draft.col, zoom, blank, review, fitScreen]);
+  }, [
+    focused,
+    draft.row,
+    draft.col,
+    zoom,
+    blank,
+    review,
+    fitScreen,
+    game.status,
+  ]);
   useEffect(() => {
     const dialog = workspace.current;
     return () => {
@@ -525,7 +552,7 @@ export function BoardEditor({
     input.current?.blur();
     setHasStart(false);
     setManualDirection(false);
-    saveDirectionPreference(game.id, "auto");
+    if (!privateTesting) saveDirectionPreference(game.id, "auto");
     setBlank(false);
     setEntryOptions(false);
     change({
@@ -653,6 +680,54 @@ export function BoardEditor({
       setRecording(false);
     }
   }
+  function handleBoardKey(
+    event: React.KeyboardEvent<HTMLElement>,
+    cell = false,
+  ) {
+    if (
+      disabled ||
+      event.metaKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.nativeEvent.isComposing ||
+      composing.current
+    )
+      return;
+    // Enter still activates the square. Once typing starts, the input handles IME.
+    if (cell && event.key === "Enter") return;
+    if (cell && /^[A-Za-z]$/.test(event.key)) {
+      event.preventDefault();
+      enterFocus();
+      insert(event.key);
+      return;
+    }
+    if (event.key === "Escape" && fitScreen) {
+      event.preventDefault();
+      exitFocus();
+    } else if (event.key === " ") {
+      event.preventDefault();
+      setBlank(true);
+    } else if (event.key === "Backspace") {
+      event.preventDefault();
+      backspace();
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      deleteSelected();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      finishEntry();
+    } else if (
+      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+    ) {
+      event.preventDefault();
+      const d = current.current;
+      const step = boardArrowStep(event.key, perspective);
+      selectSquare(
+        Math.max(0, Math.min(14, d.row + step.row)),
+        Math.max(0, Math.min(14, d.col + step.col)),
+      );
+    }
+  }
   const tools = game.status !== "finalized" && (
     <div className="entry-tools">
       <div className="entry-direction">
@@ -712,8 +787,10 @@ export function BoardEditor({
       data-board-perspective={perspective}
       style={
         {
-          "--board-rotation": `${perspective * 90}deg`,
-          "--letter-rotation": `${-perspective * 90}deg`,
+          // Finished boards read in the same direction as History and Replay.
+          // Only the live editor needs to face the scorer's physical seat.
+          "--board-rotation": game.result ? "0deg" : `${perspective * 90}deg`,
+          "--letter-rotation": game.result ? "0deg" : `${-perspective * 90}deg`,
         } as CSSProperties
       }
     >
@@ -756,7 +833,7 @@ export function BoardEditor({
                 <span
                   key={p.id}
                   className={p.id === game.currentPlayerId ? "playing" : ""}
-                  aria-label={`${p.name}, ${game.scores[p.id]} points${leaders.includes(p.id) ? `, ${leaderLabel}` : ""}`}
+                  aria-label={`${p.name}, ${pointsLabel(game.scores[p.id])}${leaders.includes(p.id) ? `, ${leaderLabel}` : ""}`}
                 >
                   {leaders.includes(p.id) && (
                     <CrownIcon className="entry-leader-crown" />
@@ -818,9 +895,10 @@ export function BoardEditor({
             {game.players.map((p) => (
               <div
                 key={p.id}
+                role="group"
                 data-turn-player={p.id}
                 className={`board-seat board-seat-${displayedSeat(p.seat, perspective)} ${p.id === displayCurrentPlayerId && game.status === "active" ? "is-current" : ""}`}
-                aria-label={`${p.name}, ${displayedScores[p.id]} points${p.id === displayCurrentPlayerId && game.status === "active" ? ", current player" : ""}`}
+                aria-label={`${prefixes.has(p.id) ? `Seat ${p.seat + 1} · ` : ""}${p.name}, ${pointsLabel(displayedScores[p.id])}${p.id === displayCurrentPlayerId && game.status === "active" ? ", current player" : ""}`}
               >
                 <span className="board-seat-avatar">
                   <span className={`avatar colour-${p.seat}`}>
@@ -846,6 +924,7 @@ export function BoardEditor({
                 <span className="board-seat-details">
                   <span className="board-seat-summary">
                     <strong>
+                      {prefixes.get(p.id)}
                       <PlayerName
                         player={p}
                         profile={profiles.find(
@@ -866,7 +945,8 @@ export function BoardEditor({
                     </small>
                   )}
                   <small className="board-seat-rack">
-                    {game.expectedRackCounts[p.id]} tiles left
+                    {countLabel(game.expectedRackCounts[p.id], "tile")}
+                    <span className="rack-suffix"> left</span>
                   </small>
                   <small
                     className="board-seat-turn"
@@ -880,7 +960,17 @@ export function BoardEditor({
                 </span>
               </div>
             ))}
-            <div className="board-scroll">
+            <div
+              className="board-scroll"
+              {...(game.status === "finalized" && zoom
+                ? {
+                    tabIndex: 0,
+                    role: "region",
+                    "aria-label":
+                      "Enlarged final board. Scroll to see all squares.",
+                  }
+                : {})}
+            >
               <div className={`board-frame ${zoom ? "is-zoomed" : ""}`}>
                 <div
                   className="board-grid"
@@ -904,17 +994,30 @@ export function BoardEditor({
                           draft.row === r &&
                           draft.col === c &&
                           !disabled;
-                        const label = `${LETTERS[c]}${r + 1}${shown ? ` ${shown.letter}${shown.blank ? " blank, zero points" : `, ${LETTER_VALUES[shown.letter]} points`}` : ` empty${premium ? ` ${premium}` : ""}`}`;
+                        const label = `${LETTERS[c]}${r + 1}${shown ? ` ${shown.letter}${shown.blank ? " blank, zero points" : `, ${pointsLabel(LETTER_VALUES[shown.letter])}`}` : ` empty${premium ? ` ${premium}` : ""}`}`;
                         return (
                           <button
                             key={c}
                             type="button"
                             role="gridcell"
                             aria-label={`${label}${exhausted ? ". No physical tiles left; use a blank or check tiles." : ""}`}
-                            aria-description={wordFeedback?.label}
+                            aria-describedby={
+                              wordFeedback
+                                ? `${titleId}-word-${r}-${c}`
+                                : undefined
+                            }
                             aria-invalid={exhausted || undefined}
                             aria-selected={selected}
-                            tabIndex={selected ? 0 : -1}
+                            tabIndex={
+                              selected ||
+                              (!disabled &&
+                                !hasStart &&
+                                r === draft.row &&
+                                c === draft.col)
+                                ? 0
+                                : -1
+                            }
+                            onKeyDown={(event) => handleBoardKey(event, true)}
                             data-testid={`cell-${LETTERS[c]}${r + 1}`}
                             data-turn-cell={`${r}:${c}`}
                             className={`square ${premium?.toLowerCase() ?? "plain"} ${shown ? "occupied" : ""} ${fresh ? "fresh" : ""} ${selected ? "selected" : ""} ${exhausted ? "tile-exhausted" : ""}`}
@@ -926,6 +1029,11 @@ export function BoardEditor({
                                 className={`letter-tile ${shown.blank ? "blank-tile" : ""}${wordFeedback ? ` word-${wordFeedback.state}` : ""}`}
                                 title={wordFeedback?.label}
                               >
+                                {wordFeedback && (
+                                  <span hidden id={`${titleId}-word-${r}-${c}`}>
+                                    {wordFeedback.label}
+                                  </span>
+                                )}
                                 <WordDirectionMarkers feedback={wordFeedback} />
                                 <b>{shown.letter}</b>
                                 <small>
@@ -1034,41 +1142,7 @@ export function BoardEditor({
                       deleteSelected();
                     }
                   }}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || composing.current)
-                      return;
-                    if (event.key === "Escape" && fitScreen) {
-                      event.preventDefault();
-                      exitFocus();
-                    } else if (event.key === " ") {
-                      event.preventDefault();
-                      setBlank(true);
-                    } else if (event.key === "Backspace") {
-                      event.preventDefault();
-                      backspace();
-                    } else if (event.key === "Delete") {
-                      event.preventDefault();
-                      deleteSelected();
-                    } else if (event.key === "Enter") {
-                      event.preventDefault();
-                      finishEntry();
-                    } else if (
-                      [
-                        "ArrowLeft",
-                        "ArrowRight",
-                        "ArrowUp",
-                        "ArrowDown",
-                      ].includes(event.key)
-                    ) {
-                      event.preventDefault();
-                      const d = current.current;
-                      const step = boardArrowStep(event.key, perspective);
-                      selectSquare(
-                        Math.max(0, Math.min(14, d.row + step.row)),
-                        Math.max(0, Math.min(14, d.col + step.col)),
-                      );
-                    }
-                  }}
+                  onKeyDown={handleBoardKey}
                 />
               </div>
             </div>
@@ -1085,7 +1159,7 @@ export function BoardEditor({
               className={`tile-score-bubble ${preview?.ok ? "" : "needs-check"} ${exhaustedTile ? "tile-inventory-bubble" : ""}`}
               aria-label={
                 shortageLabel ??
-                `${potentialScore ?? "Unknown"} potential points${preview?.ok ? ", valid turn" : ", turn not yet valid"}`
+                `${potentialScore == null ? "Unknown potential points" : countLabel(potentialScore, "potential point")}${preview?.ok ? ", valid turn" : ", turn not yet valid"}`
               }
               role="status"
               aria-live="polite"
@@ -1120,9 +1194,12 @@ export function BoardEditor({
               )}
             </div>
           )}
-        {fitScreen ? (
+        {fitScreen &&
+        (game.assistance || game.pendingEnd) &&
+        !privateTesting ? null : fitScreen ? (
           <footer className="persistent-entry-bar">
             <span
+              role="group"
               className="entry-board-status"
               aria-label={
                 game.status === "paused"
@@ -1141,6 +1218,28 @@ export function BoardEditor({
                 </>
               )}
             </span>
+            <button
+              type="button"
+              className="tabletop-tool entry-zoom"
+              title={zoom ? "Fit board" : "Enlarge board"}
+              aria-label={zoom ? "Fit board" : "Enlarge board"}
+              onClick={() => setZoom((value) => !value)}
+            >
+              <svg
+                width="22"
+                height="22"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              >
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15.5 15.5 5.5 5.5M7 10h6" />
+                {!zoom && <path d="M10 7v6" />}
+              </svg>
+            </button>
             <button
               className="tabletop-tool entry-direction-toggle"
               disabled={disabled}
@@ -1315,27 +1414,20 @@ export function BoardEditor({
                 </button>
               </div>
             ) : (
-              <div className="turn-review-bar">
-                <div>
-                  <span className="eyebrow">
-                    {game.status === "finalized"
-                      ? "Game complete"
-                      : `Round ${Math.floor(game.turns.length / game.order.length) + 1}`}
-                  </span>
-                  <h2>
-                    {game.status === "finalized"
-                      ? "The final board"
-                      : `${player.name}’s turn`}
-                  </h2>
-                  <span className="muted">
-                    {preview?.ok
-                      ? `${preview.words.map((w) => w.word).join(" + ")} · ${preview.newTileCount} new tiles`
-                      : game.status === "finalized"
-                        ? "All recorded turns are available in the score sheet."
+              game.status !== "finalized" && (
+                <div className="turn-review-bar">
+                  <div>
+                    <span className="eyebrow">
+                      Round{" "}
+                      {Math.floor(game.turns.length / game.order.length) + 1}
+                    </span>
+                    <h2>{player.name}’s turn</h2>
+                    <span className="muted">
+                      {preview?.ok
+                        ? `${preview.words.map((w) => w.word).join(" + ")} · ${countLabel(preview.newTileCount, "new tile")}`
                         : "Your letters are kept until you record the turn."}
-                  </span>
-                </div>
-                {game.status !== "finalized" && (
+                    </span>
+                  </div>
                   <button
                     className="button primary"
                     disabled={disabled || !draft.placements.length}
@@ -1343,10 +1435,10 @@ export function BoardEditor({
                   >
                     {privateTesting
                       ? "Check test words"
-                      : `Review ${preview?.ok ? `${preview.score} points` : "turn"} →`}
+                      : `Review ${preview?.ok ? pointsLabel(preview.score) : "turn"} →`}
                   </button>
-                )}
-              </div>
+                </div>
+              )
             )}
           </footer>
         )}
@@ -1355,15 +1447,6 @@ export function BoardEditor({
         <Modal title="Letter tools" onClose={() => setEntryOptions(false)}>
           {tools}
           <div className="dialog-actions">
-            <button
-              className="button light"
-              onClick={() => {
-                setZoom((value) => !value);
-                setEntryOptions(false);
-              }}
-            >
-              {zoom ? "Fit board" : "Enlarge board"}
-            </button>
             {!privateTesting && (
               <button
                 className="button light"
@@ -1602,7 +1685,9 @@ export function BoardEditor({
               disabled={locked || recording}
               onClick={() => void recordTurn()}
             >
-              {recording ? "Recording…" : `Record ${preview.score} points`}
+              {recording
+                ? "Recording…"
+                : `Record ${pointsLabel(preview.score)}`}
             </button>
           </div>
         </Modal>

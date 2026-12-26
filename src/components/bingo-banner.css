@@ -298,6 +298,8 @@
 }
 @media (max-height: 500px) and (min-width: 601px) {
   .bingo-banner {
+    /* Leave room to centre on the board beside the landscape score rail. */
+    width: min(560px, calc(100% - 32px));
     padding: 12px 28px;
   }
   .bingo-banner-kicker {

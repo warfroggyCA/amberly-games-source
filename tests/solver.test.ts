@@ -336,6 +336,32 @@ describe("exhaustive supplied-lexicon search", () => {
     expect(target?.bingo).toBe(50);
   });
 
+  it("holds one board, rack size and supply through every observer callback", () => {
+    const board = boardWith([
+      [7, 7, "A"],
+      [7, 8, "T"],
+    ]).map((row) => [...row]);
+    const rack = ["A", "T", "?"];
+    const tileSupply = { ...LETTER_COUNTS };
+    const words = lexicon(["AT", "TA", "AA", "ATA", "TAT", "AAA", "AAT"]);
+    const expected = findMoves(board, rack, words, { limit: 1000, tileSupply });
+    expect(expected.status).toBe("complete");
+    expect(expected.totalMoves).toBeGreaterThan(10);
+    let observed = 0;
+    const result = findMoves(board, rack, words, {
+      limit: 1000,
+      tileSupply,
+      onMove() {
+        if (++observed !== 1) return;
+        board[7][7] = null;
+        rack.length = 0;
+        tileSupply["?"] = 0;
+      },
+    });
+    expect(observed).toBe(expected.totalMoves);
+    expect(result).toEqual(expected);
+  });
+
   it("never mutates board, rack, word array, or previous results", () => {
     const board = boardWith([
       [7, 7, "A"],

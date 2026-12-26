@@ -202,8 +202,18 @@ function validateMutation(input: SharedMutation) {
     reject("PAYLOAD_TOO_LARGE", "The action is too large.", 413);
   const op = input.operation as unknown as Record<string, unknown>;
   const fields: Record<string, string[]> = {
-    "delete-practice-game": ["gameId", "expectedRevision", "reason"],
-    "remove-game": ["gameId", "expectedRevision", "reason"],
+    "delete-practice-game": [
+      "gameId",
+      "expectedRevision",
+      "reason",
+      ...(Object.hasOwn(op, "generation") ? ["generation"] : []),
+    ],
+    "remove-game": [
+      "gameId",
+      "expectedRevision",
+      "reason",
+      ...(Object.hasOwn(op, "generation") ? ["generation"] : []),
+    ],
     "save-equipment": ["equipment", "expectedRevision"],
     "archive-player": ["id", "expectedRevision", "archived"],
     "delete-player": ["id", "expectedRevision"],
@@ -231,7 +241,10 @@ function validateMutation(input: SharedMutation) {
     "approve-game": ["gameId", "stage", "expectedRevision"],
     "report-protest": ["gameId", "reason", "reportedFor"],
     "resolve-protest": ["gameId", "protestId", "outcome", "reason"],
-    "create-watch-link": ["gameId", "token"],
+    "create-watch-link": [
+      "gameId",
+      Object.hasOwn(op, "tokenHash") ? "tokenHash" : "token",
+    ],
     "revoke-watch-link": ["gameId"],
     "take-over-scoring": ["gameId", "deviceId", "expectedGeneration", "reason"],
     "complete-profile": [
@@ -404,7 +417,8 @@ function validateMutation(input: SharedMutation) {
         "Choose an existing protest and a valid review outcome.",
       );
   } else if (op.type === "create-watch-link") {
-    if (typeof op.token !== "string" || !/^[a-f0-9]{64}$/.test(op.token))
+    const value = Object.hasOwn(op, "tokenHash") ? op.tokenHash : op.token;
+    if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))
       reject("INVALID_WATCH_TOKEN", "Generate a fresh private viewing link.");
   } else if (op.type === "take-over-scoring") {
     if (
@@ -507,7 +521,9 @@ export function createSharedRepository(
   const allowCoaching = options.coachingEnabled ?? coachingAvailable;
   const resolve = options.resolveLexicon ?? resolveLexicon;
   const lexiconDefault = options.defaultLexicon ?? defaultLexicon;
-  const verifyWord = options.verifyWord ?? lookupOfficialWordCached;
+  const verifyWord =
+    options.verifyWord ??
+    ((word: string) => lookupOfficialWordCached(word, undefined, "family"));
   const context: CommandContext = {
     hasLegalMove: (board, rack, lexicon, tileSupply, verifiedWords) => {
       const base = resolve(lexicon);
@@ -900,6 +916,15 @@ export function createSharedRepository(
     if (op.type === "delete-practice-game" || op.type === "remove-game") {
       requireAdmin(who);
       const { row, game } = await checkedGame(tx, familyId, op.gameId);
+      if (
+        op.generation !== undefined &&
+        op.generation !== row.scorer_generation
+      )
+        reject(
+          "SCORER_CONFLICT",
+          "The scorer changed. Review this game again before removing it.",
+          409,
+        );
       if (op.type === "delete-practice-game" && row.mode !== "practice")
         reject(
           "PROTECTED_GAME",
@@ -1154,7 +1179,10 @@ export function createSharedRepository(
       const [before] =
         await tx`select active,expires_at,revision from scrabble.watch_links where family_id=${familyId}::uuid and game_id=${op.gameId} for update`;
       if (op.type === "create-watch-link") {
-        const tokenHash = createHash("sha256").update(op.token).digest("hex");
+        const tokenHash =
+          "tokenHash" in op
+            ? op.tokenHash
+            : createHash("sha256").update(op.token).digest("hex");
         await tx`insert into scrabble.watch_links(family_id,game_id,token_hash,created_by,expires_at) values(${familyId}::uuid,${op.gameId},${tokenHash},${actor.userId}::uuid,now()+interval '7 days') on conflict(family_id,game_id) do update set token_hash=excluded.token_hash,created_by=excluded.created_by,expires_at=excluded.expires_at,active=true,revision=scrabble.watch_links.revision+1`;
       } else if (before)
         await tx`update scrabble.watch_links set active=false,revision=revision+1 where family_id=${familyId}::uuid and game_id=${op.gameId}`;
@@ -2502,7 +2530,7 @@ export function createSharedRepository(
       await tx`select set_config('statement_timeout','5000',true)`;
       // Authorization is evaluated even when the client's version matches. The
       // database suppresses unchanged JSON before it crosses the pooler wire.
-      // Drafts have their own one-second read; heartbeats must not resend the board.
+      // Drafts have their own lightweight read; heartbeats must not resend the board.
       const [result] = await tx`with snapshot as materialized (
         select scrabble.read_watch(${hash}) state
       ), versioned as (select state,md5((state - 'liveDraft')::text) version from snapshot)
@@ -2521,6 +2549,16 @@ export function createSharedRepository(
   }
   // Additions are append-only and shared by scorer and Gym. Network work stays
   // outside the family lock; authorization is checked again before insertion.
+  async function requireWordAccess(actor: VerifiedActor, familyId: string) {
+    await transaction(
+      actor,
+      familyId,
+      async (tx) => {
+        await activeMember(tx, actor, familyId, false);
+      },
+      true,
+    );
+  }
   async function readWords(actor: VerifiedActor, familyId: string) {
     return transaction(
       actor,
@@ -2551,8 +2589,15 @@ export function createSharedRepository(
     )
       reject("INVALID_WORDS", "Check one to eight words of 2–15 letters.");
     const wanted = [...new Set(input as string[])];
-    const prior = await readWords(actor, familyId);
-    const confirmed = new Map(prior.map((entry) => [entry.word, entry]));
+    const confirmed = await transaction(
+      actor,
+      familyId,
+      async (tx) => {
+        await activeMember(tx, actor, familyId, false);
+        return knownWords(tx, familyId, wanted);
+      },
+      true,
+    );
     for (const word of wanted) {
       if (confirmed.has(word)) continue;
       let result: OfficialWordResult;
@@ -2602,6 +2647,7 @@ export function createSharedRepository(
     });
   }
   return {
+    requireWordAccess,
     readWords,
     confirmWords,
     readState,

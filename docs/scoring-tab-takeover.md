@@ -4,6 +4,11 @@ Status: published on September 16, 2026 in READY preview `dpl_9K9i48dLAsYvjPN6tr
 
 Opening or reloading /family claims this browser’s shared workspace for the signed-in account. The earlier tab displays **Scoring moved to another tab** and **Use this tab**. Selecting that action reloads the older tab to claim ownership again. There is no cross-tab sign-out, automatic focus-based stealing, or change to which family member may score the game. Shared observer links do not participate in the writer claim.
 
+The handoff applies to both Scrabble and Crokinole. **Use this tab** returns
+control to this tab. Check the draft first. A saved draft can contain letters
+or round totals. It is not confirmation that a turn or round was recorded.
+If a save is still pending, check its outcome before entering another score.
+
 ## Integrity and compatibility
 
 - Replaces the Web Locks `ifAvailable` hard stop with a per-family/account ownership record in the existing IndexedDB workspaces store. Claiming ownership and reading the saved checkpoint share one transaction. The stored device identity is resolved within that transaction, including competing first-use identities.

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-async function startGame(page: Page, begin = true) {
+async function startGame(page: Page, begin = true, wordBuddy = false) {
   await page.goto("/");
   await page.getByRole("button", { name: /New preview game/ }).click();
   for (const [name, seat] of [
@@ -20,6 +20,8 @@ async function startGame(page: Page, begin = true) {
     }
   }
   await page.getByLabel("Who plays first?").selectOption({ label: "Ada" });
+  if (wordBuddy)
+    await page.getByRole("checkbox", { name: /Word Buddy/ }).check();
   await page.getByRole("button", { name: "Start game", exact: true }).click();
   await expect(
     page.getByRole("grid", { name: "Scrabble board, 15 by 15" }),
@@ -102,7 +104,7 @@ test("draft survives refresh; distant entry is blocked and on-tile backspace wor
     .press("Backspace");
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(/J8 empty/);
   await expect(page.getByTestId("cell-I8")).toHaveAccessibleName(
-    "I8 A, 1 points",
+    "I8 A, 1 point",
   );
 });
 
@@ -419,6 +421,9 @@ test("visible timer, pause, skip and audited earlier-play correction", async ({
   ).toBeVisible();
   await expect(page.getByLabel("Ben, 3 points", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Skip turn", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Skip Ada’s turn", exact: true })
+    .click();
   await expect(
     page.getByLabel("Ben, 3 points, current player", { exact: true }),
   ).toBeVisible();
@@ -470,4 +475,104 @@ test("automatic and deliberate placement choices survive draft reload and timer 
   await expect(
     page.getByRole("button", { name: "Begin play", exact: true }),
   ).toHaveCount(0);
+});
+
+test("a second tap on Skip cannot spend either player's turn and the last pass still reaches counts", async ({
+  page,
+}) => {
+  await startGame(page, false);
+  const skip = page.getByRole("button", { name: "Skip turn", exact: true });
+  const box = await skip.boundingBox();
+  if (!box) throw Error("Skip not reachable");
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await expect(page.getByLabel("Current turn elapsed time")).toHaveCount(0);
+  // Aim before Begin. The saved start must not slide Exchange under a finger.
+  await page.getByRole("button", { name: "Begin play", exact: true }).click();
+  await expect(page.getByLabel("Current turn elapsed time")).toBeVisible();
+  await expect(skip).toBeEnabled();
+  expect(
+    await skip.evaluate(
+      (button, { x, y }) => button.contains(document.elementFromPoint(x, y)),
+      { x, y },
+    ),
+  ).toBe(true);
+  const tap = () =>
+    test.info().project.use.hasTouch
+      ? page.touchscreen.tap(x, y)
+      : page.mouse.click(x, y);
+  await tap();
+  await tap();
+  const question = page.getByRole("dialog", { name: "Skip Ada’s turn?" });
+  await expect(question).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(question).toBeHidden();
+  await expect(
+    page.getByLabel("Ada, 0 points, current player", { exact: true }),
+  ).toBeVisible();
+  for (const name of ["Ada", "Ben", "Ada", "Ben"]) {
+    await skip.click();
+    const prompt = page.getByRole("dialog", { name: `Skip ${name}’s turn?` });
+    await prompt
+      .getByRole("button", { name: `Skip ${name}’s turn`, exact: true })
+      .click();
+    await expect(prompt).toBeHidden();
+  }
+  await expect(
+    page.getByRole("dialog", { name: "Check the table" }),
+  ).toBeVisible();
+});
+test("a keyboard can start, move and resume after clearing without a pointer", async ({
+  page,
+}) => {
+  await startGame(page);
+  const start = page.getByTestId("cell-H8");
+  await expect(start).toHaveAttribute("tabindex", "0");
+  await start.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("cell-I8")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("CAT");
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  const clear = page.getByRole("button", { name: "Clear entered tiles" });
+  await clear.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('.square[tabindex="0"]')).toHaveCount(1);
+  await start.focus();
+  await page.keyboard.type("DOG");
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  await expect(start).toHaveAccessibleName(/^H8 D/);
+});
+
+test("local Word Buddy promotes a legal test into a saved draft and waits for Record", async ({
+  page,
+}) => {
+  await startGame(page, true, true);
+  await page.getByRole("button", { name: "Test words", exact: true }).click();
+  await page.getByTestId("cell-H8").click();
+  await page.locator(".board-input").fill("CAT");
+  await page
+    .getByRole("button", { name: "Use this play", exact: true })
+    .click();
+  const confirm = page.getByRole("button", {
+    name: "Use as scoring draft",
+    exact: true,
+  });
+  await confirm.click();
+  await expect(
+    page.getByRole("button", { name: "Test words", exact: true }),
+  ).toBeEnabled();
+  await expect(page.locator(".save-state")).toHaveText("Saved on this device");
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Return to game", exact: true })
+    .click();
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  await review(page, 10);
+  await expect(
+    page.getByLabel("Ada, 10 points", { exact: true }),
+  ).toBeVisible();
 });

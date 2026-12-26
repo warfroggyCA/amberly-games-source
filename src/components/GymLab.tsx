@@ -1,4 +1,6 @@
 "use client";
+import { terminateWorker } from "../lib/terminate-worker";
+import { countLabel, pointsLabel, unitLabel } from "../lib/score-labels";
 import { useUsageTracking } from "../lib/use-usage-tracking";
 import { GymStrategyProgress } from "./GymStrategyFeedback";
 import {
@@ -55,6 +57,22 @@ import { useGymDraft } from "./useGymDraft";
 import { useGymMotion } from "./useGymMotion";
 import { gymDraftKey, type GymDraft } from "../lib/gym-draft";
 import { GymDragViewport } from "../lib/gym-drag-viewport";
+type GymJob =
+  | { kind: "generate" | "restore" | "refresh" | "check" }
+  | {
+      kind: "strategy";
+      id: number;
+      attemptId: string | null;
+      quick: StrategyCoaching | null;
+      progress: CoachingProgress | null;
+    };
+const jobMessages: Record<GymJob["kind"], string> = {
+  generate: "Preparing a fresh board…",
+  restore: "Restoring your board…",
+  refresh: "Refreshing scores and hints…",
+  check: "Checking your move…",
+  strategy: "Thinking…",
+};
 interface Ready {
   puzzle: Puzzle;
   answer: ScoreSummary;
@@ -79,23 +97,35 @@ export function GymLab({
   const [catalogError, setCatalogError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [referencePending, setReferencePending] = useState(false);
-  const [officialQuery, setOfficialQuery] = useState<string | null>(null);
+  const [officialQuery, setOfficialQuery] = useState<{
+    owner: string | null;
+    query: string;
+  } | null>(null);
   const historySync = useGymHistory(
     profileHistory,
     words.map((entry) => entry.word),
   );
+  const getHistoryOwner = historySync.getOwner;
   const catalogUserId = historySync.identity?.userId;
+  const catalogOwner = historySync.identity
+    ? gymDraftKey(historySync.identity)
+    : null;
   useUsageTracking(profileHistory ? catalogUserId : undefined, "gym");
-  const lookupOwner = useRef(catalogUserId);
+  const lookupOwner = useRef(catalogOwner);
   useEffect(() => {
-    lookupOwner.current = catalogUserId;
-  }, [catalogUserId]);
+    lookupOwner.current = catalogOwner;
+  }, [catalogOwner]);
   useEffect(() => {
     if (profileHistory && !catalogUserId) return;
     let cancelled = false;
     void gymWordCatalog(profileHistory ? catalogUserId : undefined).then(
       (entries) => {
-        if (cancelled) return;
+        if (
+          cancelled ||
+          (profileHistory &&
+            gymDraftKey(getHistoryOwner() ?? undefined) !== catalogOwner)
+        )
+          return;
         setWords(entries);
         setCatalog(entries);
         setCatalogLoaded(true);
@@ -113,21 +143,22 @@ export function GymLab({
     return () => {
       cancelled = true;
     };
-  }, [profileHistory, catalogUserId, catalogRetry]);
+  }, [
+    profileHistory,
+    catalogUserId,
+    catalogOwner,
+    catalogRetry,
+    getHistoryOwner,
+  ]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const savedAttempt = useRef<string | null>(null);
   const [ready, setReady] = useState<Ready | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft([]));
   const currentDraft = useRef(draft);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [job, setJob] = useState<GymJob | null>(null);
+  const busy = job !== null;
   const [message, setMessage] = useState("");
   const [grade, setGrade] = useState<Grade | null>(null);
-  const [quickStrategy, setQuickStrategy] = useState<StrategyCoaching | null>(
-    null,
-  );
-  const acceptQuick = useRef<((result: StrategyCoaching) => void) | null>(null);
-  const [strategyProgress, setStrategyProgress] =
-    useState<CoachingProgress | null>(null);
   const [strategyView, setStrategyView] = useState<StrategyView>("requested");
   const [strategy, setStrategy] = useState<StrategyCoaching | null>(null);
   const [help, setHelp] = useState(false);
@@ -175,6 +206,7 @@ export function GymLab({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const {
     reducedMotion,
+    motionReady,
     setReducedMotion,
     followsSystem,
     followSystem,
@@ -188,6 +220,17 @@ export function GymLab({
   const [liveCoaching, setLiveCoaching] = useState(true);
   const [petPaused, setPetPaused] = useState(false);
   const [leavePrompt, setLeavePrompt] = useState(false);
+  const [replacePrompt, setReplacePrompt] = useState(false);
+  const [exit, setExit] = useState<
+    | { kind: "checking" }
+    | {
+        kind: "unsaved";
+        destination: "reload" | "leave";
+        draftSaved: boolean;
+        eventsSaved: boolean;
+      }
+    | null
+  >(null);
   const history = useRef<Draft[]>([]);
   const [undoCount, setUndoCount] = useState(0);
   const [undoSnapshots, setUndoSnapshots] = useState<Draft[]>([]);
@@ -210,6 +253,27 @@ export function GymLab({
   const suppressClick = useRef<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLElement>(null);
+  const scoreRef = useRef<HTMLParagraphElement>(null);
+  const [jump, setJump] = useState<{
+    target: "board" | "hint" | "score";
+  } | null>(null);
+  useEffect(() => {
+    if (!jump) return;
+    const target =
+      jump.target === "board"
+        ? boardRef.current
+        : jump.target === "hint"
+          ? hintRef.current
+          : scoreRef.current;
+    if (!target || document.querySelector("dialog[open]")) return;
+    const rect = target.getBoundingClientRect();
+    if (rect.top < 0 || rect.bottom > window.innerHeight) {
+      target.scrollIntoView({ block: "center", inline: "nearest" });
+      // Keep keyboard navigation in the newly visible part of the page.
+      target.focus({ preventScroll: true });
+    }
+  }, [jump]);
   const dragViewport = useRef<GymDragViewport | null>(null);
   useEffect(() => {
     reducedMotionRef.current = reducedMotion;
@@ -273,12 +337,15 @@ export function GymLab({
       dragViewport.current?.stop();
     };
   }, [gestureCancel]);
-  const recoveryKey = profileHistory
-    ? historySync.identity
-      ? gymDraftKey(historySync.identity)
-      : null
-    : gymDraftKey();
   const [draftOwner, setDraftOwner] = useState<string | null>(null);
+  const recoveryKey =
+    ready && draftOwner
+      ? draftOwner
+      : historySync.practiceOwner
+        ? gymDraftKey(historySync.practiceOwner)
+        : profileHistory
+          ? null
+          : gymDraftKey();
   const recovery = useGymDraft(
     recoveryKey,
     ready && draftOwner === recoveryKey
@@ -355,10 +422,35 @@ export function GymLab({
     setExploredMove(null);
     setMovesOpen(false);
   }
-  async function leavePractice() {
-    await recovery.flush();
+  async function exitPractice(destination: "leave" | "reload") {
+    if (exit) return;
+    if (!ready) {
+      finishExit(destination);
+      return;
+    }
+    setLeavePrompt(false);
+    if (historyOpen) {
+      historySync.close();
+      setHistoryOpen(false);
+    }
+    setExit({ kind: "checking" });
+    const [draftSaved, eventsSaved] = await Promise.all([
+      recovery.flush(),
+      historySync.persistPending(),
+    ]);
+    if (!draftSaved || !eventsSaved) {
+      setExit({ kind: "unsaved", destination, draftSaved, eventsSaved });
+      return;
+    }
+    finishExit(destination);
+  }
+  function finishExit(destination: "leave" | "reload") {
+    if (destination === "reload") {
+      window.location.reload();
+      return;
+    }
     stop();
-    validityWorker.current?.terminate();
+    terminateWorker(validityWorker.current);
     validityWorker.current = null;
     if (timer.current) clearTimeout(timer.current);
     history.current = [];
@@ -377,6 +469,7 @@ export function GymLab({
     gesture.current = null;
     setIntroduced(true);
     setLeavePrompt(false);
+    setExit(null);
     router.push(gamesHref);
   }
   function edit(operation: (value: Draft) => Draft, remember = true) {
@@ -393,32 +486,34 @@ export function GymLab({
       );
     }
   }
-  function stop() {
-    setQuickStrategy(null);
-    acceptQuick.current = null;
-    worker.current?.terminate();
+  const disposeWorker = useCallback(() => {
+    terminateWorker(worker.current);
     worker.current = null;
     if (timeout.current) clearTimeout(timeout.current);
     timeout.current = null;
     serial.current++;
-    setBusy(null);
+  }, []);
+  function stop() {
+    disposeWorker();
+    setJob(null);
   }
   useEffect(
     () => () => {
-      worker.current?.terminate();
-      validityWorker.current?.terminate();
-      if (timeout.current) clearTimeout(timeout.current);
+      disposeWorker();
+      terminateWorker(validityWorker.current);
+      validityWorker.current = null;
       if (timer.current) clearTimeout(timer.current);
     },
-    [],
+    [disposeWorker],
   );
   useEffect(() => {
     if (!ready || !draft.tiles.length || referencePending) return;
     let cancelled = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let detach: (() => void) | undefined;
     const key = liveKey;
     const id = Math.random();
-    const timer = setTimeout(() => {
+    const validate = () => {
       try {
         const instance =
           validityWorker.current ??
@@ -429,14 +524,36 @@ export function GymLab({
         validityWorker.current = instance;
         const unavailable = () => {
           if (cancelled) return;
-          instance.terminate();
+          cancelled = true;
+          clearTimeout(deadline);
+          detach?.();
+          terminateWorker(instance);
           validityWorker.current = null;
           setLive({ key, result: null });
         };
         deadline = setTimeout(unavailable, 8000);
-        instance.onerror = unavailable;
+        instance.onerror = (event) => {
+          // A cancelled module download can reach window.onerror even though
+          // the player has a retry path here. Leave actual script errors visible.
+          if (
+            event.error == null &&
+            (!event.message ||
+              /^(NetworkError\b|Load failed\b)/i.test(event.message))
+          )
+            event.preventDefault();
+          if (cancelled && validityWorker.current === instance) {
+            terminateWorker(instance);
+            validityWorker.current = null;
+          }
+          unavailable();
+        };
+        instance.addEventListener("messageerror", unavailable);
+        detach = () =>
+          instance.removeEventListener("messageerror", unavailable);
         instance.onmessage = ({ data }) => {
-          if (cancelled || data.id !== id) return;
+          if (cancelled || data?.id !== id) return;
+          cancelled = true;
+          detach?.();
           clearTimeout(deadline);
           setLive({
             key,
@@ -456,13 +573,24 @@ export function GymLab({
           })),
         });
       } catch {
-        if (!cancelled) setLive({ key, result: null });
+        if (cancelled) return;
+        clearTimeout(deadline);
+        detach?.();
+        terminateWorker(validityWorker.current);
+        validityWorker.current = null;
+        setLive({ key, result: null });
       }
-    }, 120);
+    };
+    // Start on the first tile. A deferred constructor can run after WebKit
+    // has begun navigating away. Coalesce edits once the worker is running.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (validityWorker.current) timer = setTimeout(validate, 120);
+    else validate();
     return () => {
       cancelled = true;
       clearTimeout(timer);
       clearTimeout(deadline);
+      detach?.();
     };
   }, [ready, draft.tiles, words, referencePending, liveKey]);
 
@@ -565,23 +693,12 @@ export function GymLab({
       });
     } else if (input.type === "strategy")
       historySync.record({ type: "strategy-request" });
-    setStrategyProgress(null);
     const attemptId = savedAttempt.current;
     const id = ++serial.current;
-    if (input.type === "strategy")
-      acceptQuick.current = (result) => {
-        if (id !== serial.current) return;
-        stop();
-        showStrategy(result, attemptId);
-      };
-    setBusy(
-      input.type === "generate"
-        ? "Preparing a fresh board…"
-        : input.type === "refresh"
-          ? "Refreshing scores and hints…"
-          : input.type === "check"
-            ? "Checking your move…"
-            : "Thinking…",
+    setJob(
+      input.type === "strategy"
+        ? { kind: "strategy", id, attemptId, quick: null, progress: null }
+        : { kind: input.type },
     );
     setMessage("");
     const failureMessage = (text: string) =>
@@ -611,17 +728,41 @@ export function GymLab({
         fail(
           "The analysis worker could not run. Your current board and tiles have been kept.",
         );
+      instance.addEventListener(
+        "messageerror",
+        () =>
+          fail(
+            "Practice could not read the result. Your board and tiles are kept.",
+          ),
+        { once: true },
+      );
       instance.onmessage = ({ data }) => {
-        if (id !== serial.current || data.id !== id) return;
-        if (data.type === "checkpoint") {
-          setQuickStrategy(data.strategy);
+        if (id !== serial.current) return;
+        if (data?.id !== id || !data.type) return;
+        if (
+          input.type === "strategy" &&
+          (data.type === "checkpoint" || data.type === "progress")
+        ) {
+          setJob((active) => {
+            if (active?.kind !== "strategy" || active.id !== id) return active;
+            return data.type === "checkpoint"
+              ? { ...active, quick: data.strategy ?? null }
+              : { ...active, progress: data.progress ?? null };
+          });
           return;
         }
-        if (data.type === "progress") {
-          setStrategyProgress(data.progress ?? null);
-          setBusy("Thinking…");
-          return;
-        }
+        if (
+          data.type !== "error" &&
+          (data.type !== input.type ||
+            (data.type === "strategy" && !data.strategy) ||
+            (data.type === "check" && !data.grade) ||
+            (data.type === "generate" && !data.puzzle) ||
+            (["refresh", "restore", "generate"].includes(data.type) &&
+              !data.answer))
+        )
+          return fail(
+            "Practice returned an unexpected result. Your board and tiles are kept.",
+          );
         stop();
         if (data.type === "error") {
           setMessage(failureMessage(data.message));
@@ -657,6 +798,7 @@ export function GymLab({
             snapshot.reducedMotion
           )
             restoreLegacyReduction();
+          setJump({ target: "board" });
           setLiveCoaching(snapshot.liveCoaching);
           setPetPaused(snapshot.petPaused);
           setIntroduced(true);
@@ -672,6 +814,7 @@ export function GymLab({
           setReferencePending(false);
           const next = data as Ready;
           setReady(next);
+          setJump({ target: "board" });
           historySync.start(next.puzzle);
           history.current = [];
           setUndoCount(0);
@@ -705,6 +848,7 @@ export function GymLab({
           );
         } else if (data.type === "check") {
           setGrade(data.grade);
+          setJump({ target: "score" });
           if (attemptId)
             historySync.record({
               type: "score",
@@ -722,22 +866,36 @@ export function GymLab({
       fail("This browser could not start the analysis worker. Please retry.");
     }
   }
+  function requestPuzzle() {
+    if (ready ? draft.tiles.length && !grade && !reveal : recovery.saved) {
+      setReplacePrompt(true);
+      return;
+    }
+    generate();
+  }
   function generate() {
-    if (busy || !catalogLoaded) return;
+    setReplacePrompt(false);
+    if (busy || !catalogLoaded || (profileHistory && !getHistoryOwner()))
+      return;
     const seed = [...crypto.getRandomValues(new Uint32Array(4))]
       .map((n) => n.toString(16).padStart(8, "0"))
       .join("");
     request({ type: "generate", seed, words: catalog });
   }
   async function saveLookup(entries: VerifiedWord[]) {
-    const owner = lookupOwner.current;
+    const owner = getHistoryOwner();
+    const ownerKey = owner ? gymDraftKey(owner) : null;
     if (profileHistory && !owner)
       throw new Error("Reconnect your profile before saving words.");
     const saved = await gymWordCatalog(
-      profileHistory ? owner : undefined,
+      profileHistory ? owner?.userId : undefined,
       entries,
     );
-    if (profileHistory && lookupOwner.current !== owner)
+    if (
+      profileHistory &&
+      (lookupOwner.current !== ownerKey ||
+        gymDraftKey(getHistoryOwner() ?? undefined) !== ownerKey)
+    )
       throw new Error("Your account changed. Reload before continuing.");
     setCatalog(saved);
     if (
@@ -1077,7 +1235,7 @@ export function GymLab({
           : best.placements.some((p) => premiumAt(p.row, p.col))
             ? "Look for a move that reaches a premium square."
             : "Look for a way to build on the letters already on the board.",
-        `One highest-scoring move uses ${best.newTileCount} rack tiles.`,
+        `One highest-scoring move uses ${countLabel(best.newTileCount, "rack tile")}.`,
         `One highest-scoring move places a tile at ${hintCoordinate}.`,
       ]
     : [];
@@ -1098,49 +1256,73 @@ export function GymLab({
                 Back to Games
               </Link>
             )}
-            <button
-              className="button light"
-              onClick={() => setSettingsOpen(true)}
-            >
-              Settings
-            </button>
             {ready && (
               <button
                 className="button light"
                 onClick={() => {
                   if (draft.tiles.length || grade || hint || reveal)
                     setLeavePrompt(true);
-                  else leavePractice();
+                  else void exitPractice("leave");
                 }}
               >
                 Back to Games
               </button>
             )}
+            <button
+              className="button light"
+              onClick={() => setSettingsOpen(true)}
+            >
+              Settings
+            </button>
             <button className="button light" onClick={() => setHelp(true)}>
               How to play
             </button>
           </div>
         </header>
         {profileHistory ? (
-          <div className="gym-profile-status">
-            <p role="status">{historySync.status}</p>
+          <div
+            className="gym-profile-status"
+            data-attention={
+              historySync.denied ||
+              historySync.syncNeedsRetry ||
+              (!historySync.identity && historySync.canRetry) ||
+              undefined
+            }
+          >
+            <p role="status">
+              {historySync.syncNeedsRetry && (
+                <strong>Profile sync paused. </strong>
+              )}
+              <span>{historySync.status}</span>
+            </p>
             <button
               className="text-button"
               onClick={() => {
                 setHistoryOpen(true);
                 void historySync.history();
               }}
-              disabled={!historySync.identity}
+              disabled={!historySync.identity && !historySync.denied}
             >
               My practice history
             </button>
-            <button
-              className="text-button"
-              onClick={historySync.retry}
-              disabled={!historySync.canRetry}
-            >
-              {historySync.identity ? "Retry sync" : "Retry connection"}
-            </button>
+            {historySync.denied
+              ? !historyOpen && (
+                  <button
+                    className="text-button"
+                    onClick={() => void exitPractice("reload")}
+                  >
+                    Reload to reconnect
+                  </button>
+                )
+              : (!historySync.identity || historySync.syncNeedsRetry) && (
+                  <button
+                    className="text-button"
+                    onClick={historySync.retry}
+                    disabled={!historySync.canRetry}
+                  >
+                    {historySync.identity ? "Retry sync" : "Retry connection"}
+                  </button>
+                )}
           </div>
         ) : (
           <p className="gym-preview-note">
@@ -1150,9 +1332,11 @@ export function GymLab({
           </p>
         )}
 
-        <p className="gym-preview-note" role="status">
-          {recovery.status}
-        </p>
+        {(ready || !historySync.denied) && (
+          <p className="gym-preview-note" role="status">
+            {recovery.status}
+          </p>
+        )}
         {catalogError && (
           <p role="alert">
             {catalogError}{" "}
@@ -1190,57 +1374,91 @@ export function GymLab({
         {!ready ? (
           <section className="gym-welcome">
             <div className="gym-welcome-copy">
-              <h2>A fresh board. A better next move.</h2>
-              <p>
-                Practise on a randomly generated position. Find your word,
-                compare its score, and explore what you missed.
-              </p>
-              <p>
-                One practice mode for points and strategy. Get exact score
-                feedback as you learn; optional strategy coaching compares
-                likely replies and the tiles you keep.
-              </p>
-              <p>Two players · Untimed · Seven tiles</p>
-              {recovery.saved && (
+              <div className="gym-welcome-intro">
+                <h2>Can you find the top score?</h2>
+                <p>
+                  Seven tiles. No timer. Play one move, then compare it with the
+                  best on the board.
+                </p>
+              </div>
+              <div className="gym-start">
+                {recovery.saved && (
+                  <button
+                    className="button primary"
+                    disabled={!!busy || !catalogLoaded}
+                    onClick={resumePractice}
+                  >
+                    Resume practice
+                  </button>
+                )}
+                <fieldset disabled={!!busy}>
+                  <legend>
+                    {recovery.saved
+                      ? "For a new puzzle"
+                      : "How would you like to practise?"}
+                  </legend>
+                  <div className="gym-mode-choice">
+                    <label>
+                      <input
+                        type="radio"
+                        name="practice-coaching"
+                        checked={liveCoaching}
+                        onChange={() => setLiveCoaching(true)}
+                      />
+                      With coaching
+                    </label>
+                    <label>
+                      <input
+                        type="radio"
+                        name="practice-coaching"
+                        checked={!liveCoaching}
+                        onChange={() => setLiveCoaching(false)}
+                      />
+                      On my own
+                    </label>
+                  </div>
+                  <p role="status">
+                    {liveCoaching
+                      ? "See how strong your score is as you play. This counts as assisted practice."
+                      : "See your ranking after Check move. For an unassisted first try, use a fresh board and check before getting help."}
+                  </p>
+                </fieldset>
                 <button
-                  className="button primary"
-                  disabled={!!busy || !catalogLoaded}
-                  onClick={resumePractice}
+                  className={recovery.saved ? "button light" : "button primary"}
+                  disabled={
+                    !!busy ||
+                    !catalogLoaded ||
+                    !recovery.loaded ||
+                    (profileHistory && !historySync.identity)
+                  }
+                  onClick={requestPuzzle}
                 >
-                  Resume practice
+                  {recovery.saved ? "Start new practice" : "Start practice"}
                 </button>
-              )}
-              <button
-                className={
-                  recovery.saved
-                    ? "button light gym-new-practice"
-                    : "button primary"
-                }
-                disabled={
-                  !!busy ||
-                  !catalogLoaded ||
-                  !recovery.loaded ||
-                  (profileHistory && !historySync.identity)
-                }
-                onClick={generate}
-              >
-                {recovery.saved ? "Start new practice" : "Start practice"}
-              </button>
+              </div>
             </div>
-            <Image
-              className="gym-mascot"
-              src={
-                reducedMotion || petPaused
-                  ? "/gym/scarlett-lift-still.png"
-                  : "/gym/scarlett-shared.webp"
-              }
-              unoptimized
-              alt="A cheerful dog lifting weights made from Scrabble letter tiles"
-              width={640}
-              height={640}
-              sizes="(max-width: 650px) 75vw, 420px"
-              preload
-            />
+            {motionReady ? (
+              <Image
+                className="gym-mascot"
+                src={
+                  reducedMotion || petPaused
+                    ? "/gym/scarlett-lift-still.png"
+                    : "/gym/scarlett-shared.webp"
+                }
+                unoptimized
+                alt="A cheerful dog lifting weights made from Scrabble letter tiles"
+                width={640}
+                height={640}
+                sizes="(max-width: 650px) 42vw, 420px"
+                loading="eager"
+              />
+            ) : (
+              <div
+                aria-hidden="true"
+                className="gym-mascot"
+                style={{ aspectRatio: "1" }}
+              />
+            )}
           </section>
         ) : (
           <>
@@ -1271,7 +1489,10 @@ export function GymLab({
                         : "Another option"}
                     </span>
                   ) : (
-                    <>Opponent · {ready.puzzle.position.opponentCount} tiles</>
+                    <>
+                      Opponent ·{" "}
+                      {countLabel(ready.puzzle.position.opponentCount, "tile")}
+                    </>
                   )}
                 </div>
                 <p id="gym-board-keyboard-help" className="gym-keyboard-help">
@@ -1281,11 +1502,13 @@ export function GymLab({
                   square, type rack letters to place them. Press ? to choose a
                   blank’s letter. Backspace undoes the last draft action.
                 </p>
+                {/* Explicit Tab stops keep the rack reachable after a roving square on iOS WebKit. */}
                 <div className="gym-board-scroll">
                   <div
                     key={ready.puzzle.seed}
                     className={`gym-board${introduced ? "" : " gym-intro"}`}
                     ref={boardRef}
+                    tabIndex={-1}
                     role="group"
                     aria-label="Scrabble practice board"
                     aria-describedby="gym-board-keyboard-help"
@@ -1469,6 +1692,7 @@ export function GymLab({
                 </div>
                 {!introduced && (
                   <button
+                    tabIndex={0}
                     className="button light gym-skip-intro"
                     onClick={() => {
                       if (timer.current) clearTimeout(timer.current);
@@ -1530,6 +1754,7 @@ export function GymLab({
                   </span>
                   {draft.cursor && (
                     <button
+                      tabIndex={0}
                       className="text-button"
                       disabled={controlsDisabled}
                       onClick={() => {
@@ -1557,6 +1782,7 @@ export function GymLab({
                     const used = draft.tiles.some((t) => t.id === id);
                     return (
                       <button
+                        tabIndex={0}
                         key={id}
                         type="button"
                         data-rack-id={id}
@@ -1598,6 +1824,7 @@ export function GymLab({
                     aria-label="Rack controls"
                   >
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={controlsDisabled || undoCount === 0}
                       aria-label="Undo"
@@ -1607,6 +1834,7 @@ export function GymLab({
                       <span aria-hidden="true">↶</span>
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={
                         !!busy ||
@@ -1621,6 +1849,7 @@ export function GymLab({
                       <span aria-hidden="true">⇊</span>
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={controlsDisabled}
                       aria-label="Shuffle rack"
@@ -1644,6 +1873,7 @@ export function GymLab({
                   </div>
                   <div className="gym-play-controls">
                     <button
+                      tabIndex={0}
                       className="button primary"
                       disabled={
                         controlsDisabled ||
@@ -1661,6 +1891,7 @@ export function GymLab({
                       Check move
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={
                         !!busy ||
@@ -1674,12 +1905,15 @@ export function GymLab({
                           type: "hint",
                           level: Math.min(hint + 1, 3),
                         });
+                        setMessage("");
                         setHint((n) => Math.min(n + 1, 3));
+                        setJump({ target: "hint" });
                       }}
                     >
                       Hint{hint ? ` ${hint}/3` : ""}
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={!!busy || referencePending || !introduced}
                       onClick={() => {
@@ -1691,7 +1925,9 @@ export function GymLab({
                         setMovesOpen(false);
                         setExploredMove(null);
                         if (!reveal) historySync.record({ type: "solve" });
+                        setMessage("");
                         setReveal(!reveal);
+                        setJump({ target: "board" });
 
                         setSolutionIndex(0);
                         setHint(3);
@@ -1700,6 +1936,7 @@ export function GymLab({
                       {reveal ? "My move" : "Solve"}
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={
                         !!busy ||
@@ -1716,18 +1953,23 @@ export function GymLab({
                       All moves
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={
                         !!busy || !introduced || !!blank || !catalogLoaded
                       }
                       onClick={() => {
                         historySync.record({ type: "word-lookup" });
-                        setOfficialQuery(
-                          (live.key === liveKey ? (live.words ?? []) : [])
+                        setOfficialQuery({
+                          owner: catalogOwner,
+                          query: (live.key === liveKey
+                            ? (live.words ?? [])
+                            : []
+                          )
                             .filter((word) => !word.valid)
                             .map((word) => word.word)
                             .join(", "),
-                        );
+                        });
                       }}
                     >
                       Word lookup
@@ -1786,6 +2028,7 @@ export function GymLab({
                             : "/gym/scarlett-shared.webp"
                         }
                         unoptimized
+                        loading="eager"
                         alt="Scarlett watching your practice"
                         width={640}
                         height={640}
@@ -1817,8 +2060,14 @@ export function GymLab({
                       </p>
                     )}
                     {grade && !reveal && (
-                      <p className="gym-score">
-                        <strong>{grade.points}</strong> points
+                      <p
+                        className="gym-score"
+                        role="status"
+                        ref={scoreRef}
+                        tabIndex={-1}
+                      >
+                        <strong>{grade.points}</strong>{" "}
+                        {unitLabel(grade.points, "point")}
                         <br />
                         <span>
                           {grade.rank === 1
@@ -1840,10 +2089,10 @@ export function GymLab({
                           min={0}
                           max={ready.answer.maximum}
                           value={grade.points}
-                          aria-valuetext={`${grade.points} out of ${ready.answer.maximum} points`}
+                          aria-valuetext={`${grade.points} out of ${pointsLabel(ready.answer.maximum)}`}
                         />
                         <span>
-                          {grade.points} / {ready.answer.maximum} points
+                          {grade.points} / {pointsLabel(ready.answer.maximum)}
                         </span>
                       </div>
                     )}
@@ -1857,7 +2106,7 @@ export function GymLab({
                           : !live.result
                             ? "Live validation unavailable. Use Check move to retry."
                             : live.result.ok
-                              ? `Valid move: ${live.result.words.map((word) => word.word).join(" + ")} — ${live.result.score} points.`
+                              ? `Valid move: ${live.result.words.map((word) => word.word).join(" + ")} — ${pointsLabel(live.result.score)}.`
                               : `${placementInvalid ? "Invalid placement" : "Not valid yet"}: ${live.result.error.message}${placementInvalid ? " Adjust the outlined tiles; green letters still mean valid words." : ""}`}
                       </p>
                     )}
@@ -1892,9 +2141,9 @@ export function GymLab({
                           · {Math.round(strength.percentage)}%
                         </summary>
                         <p>
-                          {live.result?.ok ? live.result.score : 0} points ·{" "}
-                          {strength.tied ? "tied " : ""}#{strength.rank} of{" "}
-                          {strength.total} legal placements ·{" "}
+                          {pointsLabel(live.result?.ok ? live.result.score : 0)}{" "}
+                          · {strength.tied ? "tied " : ""}#{strength.rank} of{" "}
+                          {countLabel(strength.total, "legal placement")} ·{" "}
                           {Math.round(strength.percentage)}% of maximum.
                         </p>
                         <p>
@@ -1926,7 +2175,7 @@ export function GymLab({
                                 /^./,
                                 (letter) => letter.toUpperCase(),
                               )}{" "}
-                              · Option {index + 1} · {move.score} points
+                              · Option {index + 1} · {pointsLabel(move.score)}
                               {index > 0 &&
                               move.score === ready.answer.best[index - 1].score
                                 ? " (tied)"
@@ -1935,7 +2184,8 @@ export function GymLab({
                           ))}
                         </div>
                         <p className="gym-score">
-                          <strong>{solution.score}</strong> points
+                          <strong>{solution.score}</strong>{" "}
+                          {unitLabel(solution.score, "point")}
                         </p>
                         <p>
                           {solution.words
@@ -1944,8 +2194,15 @@ export function GymLab({
                           {solution.bingo ? ` + ${solution.bingo} bonus` : ""}
                         </p>
                         <p>
-                          {ready.answer.maximumCount} maximum-scoring placements
-                          · {ready.answer.totalMoves} legal placements
+                          {countLabel(
+                            ready.answer.maximumCount,
+                            "maximum-scoring placement",
+                          )}
+                          ·{" "}
+                          {countLabel(
+                            ready.answer.totalMoves,
+                            "legal placement",
+                          )}
                         </p>
                         <p>
                           Highlighted tiles show option {solutionIndex + 1}.
@@ -1958,6 +2215,8 @@ export function GymLab({
                     {!!hint && best && (
                       <section
                         className="gym-hints"
+                        ref={hintRef}
+                        tabIndex={-1}
                         aria-label="Revealed hints"
                       >
                         <h3>Hints</h3>
@@ -1971,7 +2230,10 @@ export function GymLab({
                             className="button light"
                             disabled={!!busy || referencePending || !introduced}
                             aria-pressed={pointToHint}
-                            onClick={() => setPointToHint((shown) => !shown)}
+                            onClick={() => {
+                              if (!pointToHint) setJump({ target: "board" });
+                              setPointToHint((shown) => !shown);
+                            }}
                           >
                             {pointToHint
                               ? "Hide board pointer"
@@ -2016,8 +2278,10 @@ export function GymLab({
                     )}
                     <button
                       className="button light"
-                      disabled={!!busy}
-                      onClick={generate}
+                      disabled={
+                        !!busy || (profileHistory && !historySync.identity)
+                      }
+                      onClick={requestPuzzle}
                     >
                       Next random puzzle
                     </button>
@@ -2034,14 +2298,18 @@ export function GymLab({
         {historyOpen && (
           <Modal
             title="My practice history"
-            onClose={() => setHistoryOpen(false)}
+            className="review-dialog"
+            onClose={() => {
+              historySync.close();
+              setHistoryOpen(false);
+            }}
           >
             <GymHistory
-              page={historySync.page}
-              detail={historySync.detail}
-              loading={historySync.loading}
+              state={historySync.readState}
+              onRetry={historySync.retryHistory}
+              onReconnect={() => void exitPractice("reload")}
               onReview={(id) => void historySync.review(id)}
-              onPage={(cursor) => void historySync.history(cursor)}
+              onPage={historySync.history}
             />
           </Modal>
         )}
@@ -2072,7 +2340,8 @@ export function GymLab({
             </label>
             <p>
               Show score strength while experimenting. Turn it off to wait until
-              Check move for rankings.
+              Check move for rankings. Using live coaching counts as assisted
+              practice, even if you turn it off later.
             </p>
             <label className="gym-setting">
               <input
@@ -2122,11 +2391,11 @@ export function GymLab({
         {(busy || message) && (
           <div className="gym-status" role={message ? "alert" : "status"}>
             <div className="gym-status-content">
-              <span>{busy ?? message}</span>
-              {busy === "Thinking…" && (
+              <span>{job ? jobMessages[job.kind] : message}</span>
+              {job?.kind === "strategy" && (
                 <>
-                  <GymStrategyProgress progress={strategyProgress} />
-                  {!quickStrategy && (
+                  <GymStrategyProgress progress={job.progress} />
+                  {!job.quick && (
                     <small>
                       Answer now becomes available after the first comparison is
                       ready.
@@ -2135,15 +2404,26 @@ export function GymLab({
                 </>
               )}
             </div>
-            {busy === "Thinking…" && (
+            {job?.kind === "strategy" && (
               <button
                 className="button light"
-                disabled={!quickStrategy}
-                onClick={() =>
-                  quickStrategy && acceptQuick.current?.(quickStrategy)
-                }
+                disabled={!job.quick}
+                onClick={() => {
+                  if (!job.quick || job.id !== serial.current) return;
+                  stop();
+                  showStrategy(job.quick, job.attemptId);
+                }}
               >
                 Answer now
+              </button>
+            )}
+            {!busy && message && (
+              <button
+                className="icon-button"
+                aria-label="Dismiss practice message"
+                onClick={() => setMessage("")}
+              >
+                ×
               </button>
             )}
             {busy && (
@@ -2158,6 +2438,65 @@ export function GymLab({
               </button>
             )}
           </div>
+        )}
+        {replacePrompt && (
+          <Modal
+            title="Replace this puzzle?"
+            onClose={() => setReplacePrompt(false)}
+          >
+            <p>
+              A new board replaces the puzzle on this device.
+              {profileHistory && " Your saved attempts stay in your history."}
+            </p>
+            <div className="gym-header-actions">
+              <button
+                className="button light"
+                onClick={() => setReplacePrompt(false)}
+              >
+                Keep puzzle
+              </button>
+              <button
+                className="button primary"
+                disabled={!!busy || (profileHistory && !historySync.identity)}
+                onClick={generate}
+              >
+                Replace puzzle
+              </button>
+            </div>
+          </Modal>
+        )}
+        {exit?.kind === "checking" && (
+          <Modal
+            title="Saving on this device"
+            dismissible={false}
+            onClose={() => {}}
+          >
+            <p role="status">Checking your practice before leaving…</p>
+          </Modal>
+        )}
+        {exit?.kind === "unsaved" && (
+          <Modal title="Practice isn’t saved" onClose={() => setExit(null)}>
+            <p>
+              {!exit.draftSaved && recovery.status}{" "}
+              {!exit.eventsSaved &&
+                "This device couldn’t queue your latest attempts."}{" "}
+              {exit.destination === "reload" ? "Reloading" : "Leaving"} will
+              lose unsaved changes.
+            </p>
+            <div className="gym-header-actions">
+              <button className="button light" onClick={() => setExit(null)}>
+                Keep practising
+              </button>
+              <button
+                className="button danger"
+                onClick={() => finishExit(exit.destination)}
+              >
+                {exit.destination === "reload"
+                  ? "Reload anyway"
+                  : "Leave anyway"}
+              </button>
+            </div>
+          </Modal>
         )}
         {leavePrompt && (
           <Modal
@@ -2176,20 +2515,26 @@ export function GymLab({
               >
                 Keep practising
               </button>
-              <button className="button primary" onClick={leavePractice}>
+              <button
+                className="button primary"
+                onClick={() => void exitPractice("leave")}
+              >
                 Leave practice
               </button>
             </div>
           </Modal>
         )}
-        {officialQuery !== null && (
-          <OfficialWordSearch
-            initialQuery={officialQuery}
-            storageScope={profileHistory ? "family" : "device"}
-            onSave={saveLookup}
-            onClose={() => setOfficialQuery(null)}
-          />
-        )}
+        {officialQuery !== null &&
+          officialQuery.owner === catalogOwner &&
+          (!profileHistory || historySync.identity) && (
+            <OfficialWordSearch
+              initialQuery={officialQuery.query}
+              storageScope={profileHistory ? "family" : "device"}
+              accountId={profileHistory ? catalogUserId : undefined}
+              onSave={saveLookup}
+              onClose={() => setOfficialQuery(null)}
+            />
+          )}
         {help && (
           <Modal title="How to play" onClose={() => setHelp(false)}>
             <ol>
@@ -2213,10 +2558,13 @@ export function GymLab({
             </ol>
             <p>
               {profileHistory
-                ? "Practice attempts and help are saved to your linked profile. Check the sync status before leaving; unfinished tile layouts are not restored after refresh."
-                : "This standalone preview does not save practice history. Refresh clears the puzzle."}{" "}
-              Shared word lookup and full-game strategy coaching are still
-              planned; current strategy feedback uses short-horizon estimates.
+                ? "Practice attempts and help sync to your linked profile. Check the sync status before leaving; pending attempts stay on this device until synced."
+                : "This standalone preview keeps unfinished practice on this device and does not sync profile history."}{" "}
+              Unfinished puzzles, tile layouts and rack order can be resumed
+              after refresh only after “Practice saved on this device” appears.
+              Word lookup is available now; verified additions are saved to your
+              word list. Current strategy feedback uses short-horizon estimates;
+              full-game strategy coaching is planned.
             </p>
           </Modal>
         )}

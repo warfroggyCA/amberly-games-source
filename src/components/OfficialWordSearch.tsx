@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { VerifiedWord } from "../domain/verified-words";
-import { lookupOfficialWord } from "../lib/official-word-client";
+import { lookupOfficialWord, WordCheckBusy } from "../lib/official-word-client";
 import { Modal } from "./Modal";
 import "./official-word-search.css";
 
@@ -10,26 +10,82 @@ type Result = {
   sourceUrl?: string;
   message: string;
   playable?: boolean;
-  saved?: boolean;
   evidence?: VerifiedWord;
 };
+type Lookup =
+  | { phase: "editing"; message?: string }
+  | { phase: "checking"; results: Result[]; total: number }
+  | { phase: "saving" | "complete"; results: Result[]; note?: string }
+  | { phase: "unsaved"; results: Result[]; note?: string; error: string };
 export function OfficialWordSearch({
   initialQuery,
+  accountId,
   onSave,
   onClose,
   storageScope = "device",
 }: {
   initialQuery: string;
+  accountId?: string;
   storageScope?: "device" | "family";
   onSave: (words: VerifiedWord[]) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
-  const [results, setResults] = useState<Result[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [lookup, setLookup] = useState<Lookup>({ phase: "editing" });
+  const results = lookup.phase === "editing" ? [] : lookup.results;
+  const saving = lookup.phase === "saving";
+  const busy = saving || lookup.phase === "checking";
+  const error =
+    lookup.phase === "editing"
+      ? lookup.message
+      : lookup.phase === "unsaved"
+        ? lookup.error
+        : null;
   const request = useRef<AbortController | null>(null);
-  const saving = useRef(false);
+  async function save(
+    checked: Result[],
+    controller: AbortController,
+    note?: string,
+  ) {
+    const additions = checked.flatMap((result) =>
+      result.evidence ? [result.evidence] : [],
+    );
+    if (!additions.length) {
+      setLookup({ phase: "complete", results: checked, note });
+      return;
+    }
+    setLookup({ phase: "saving", results: checked, note });
+    try {
+      const saved = await onSave(additions);
+      if (!saved)
+        throw new Error(
+          "Saving couldn’t be confirmed. Your board letters are kept.",
+        );
+      if (!controller.signal.aborted)
+        setLookup({ phase: "complete", results: checked, note });
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setLookup({
+          phase: "unsaved",
+          results: checked,
+          note,
+          error:
+            cause instanceof Error
+              ? cause.message
+              : "Could not save the words. Your letters are kept.",
+        });
+    }
+  }
+  async function retrySave() {
+    if (request.current || lookup.phase !== "unsaved") return;
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      await save(lookup.results, controller, lookup.note);
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
   useEffect(() => () => request.current?.abort(), []);
   async function search() {
     if (request.current) return;
@@ -38,22 +94,27 @@ export function OfficialWordSearch({
       inputs.length > 8 ||
       !inputs.every((word) => /^[a-zA-Z]{2,15}$/.test(word))
     ) {
-      setError(
-        "Enter 2–15 letters per word, separated by commas. Check up to eight words at once.",
-      );
+      setLookup({
+        phase: "editing",
+        message:
+          "Enter 2–15 letters per word, separated by commas. Check up to eight words at once.",
+      });
       return;
     }
     const words = [...new Set(inputs.map((word) => word.toUpperCase()))];
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true);
-    setError(null);
-    setResults([]);
+    setLookup({ phase: "checking", results: [], total: words.length });
+    let note: string | undefined;
     const checked: Result[] = [];
     try {
       for (const word of words) {
         try {
-          const result = await lookupOfficialWord(word, controller.signal);
+          const result = await lookupOfficialWord(
+            word,
+            controller.signal,
+            accountId,
+          );
           if (controller.signal.aborted) return;
           const evidence: VerifiedWord = {
             word: result.word,
@@ -75,59 +136,38 @@ export function OfficialWordSearch({
           checked.push({
             word,
             message:
-              cause instanceof Error
+              cause instanceof WordCheckBusy
                 ? cause.message
-                : "The site could not be checked. Try again.",
+                : "The official word check is unavailable. Your letters are kept. Try again.",
           });
+          if (cause instanceof WordCheckBusy) {
+            const remaining = words.slice(checked.length);
+            if (remaining.length)
+              note =
+                "Still to check — " +
+                remaining.join(", ") +
+                ". Retry the list in a minute.";
+            break;
+          }
         }
-        setResults([...checked]);
+        setLookup({
+          phase: "checking",
+          results: [...checked],
+          total: words.length,
+        });
       }
-      const additions = checked.flatMap((result) =>
-        result.evidence ? [result.evidence] : [],
-      );
-      if (additions.length) {
-        saving.current = true;
-        const saved = await onSave(additions);
-        saving.current = false;
-        if (controller.signal.aborted) return;
-        setResults(
-          checked.map((result) =>
-            result.playable
-              ? {
-                  ...result,
-                  saved,
-                  message: saved
-                    ? "Verified and saved to your word list."
-                    : "Verified, but could not be saved. Retry after resolving the storage error.",
-                }
-              : result,
-          ),
-        );
-        if (!saved)
-          setError(
-            "The verified words were not saved. Your board letters are retained.",
-          );
-      }
-    } catch (cause) {
-      if (!controller.signal.aborted)
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "The words could not be saved. Your board letters are kept; retry safely.",
-        );
+      if (!controller.signal.aborted) await save(checked, controller, note);
     } finally {
-      saving.current = false;
       if (request.current === controller) request.current = null;
-      if (!controller.signal.aborted) setBusy(false);
     }
   }
   function close() {
-    if (saving.current) return;
+    if (saving) return;
     request.current?.abort();
     onClose();
   }
   return (
-    <Modal title="Search official site" onClose={close}>
+    <Modal title="Search official site" onClose={close} dismissible={!saving}>
       <p>
         Check Merriam-Webster’s live Scrabble finder. Playable words are saved
         {storageScope === "family"
@@ -139,14 +179,18 @@ export function OfficialWordSearch({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void search();
+          if (lookup.phase === "unsaved") void retrySave();
+          else void search();
         }}
       >
         <label className="field">
           Word or words
           <input
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setLookup({ phase: "editing" });
+            }}
             disabled={busy}
             maxLength={135}
             placeholder="ONYX"
@@ -156,9 +200,20 @@ export function OfficialWordSearch({
           />
         </label>
         <button className="button primary" disabled={busy}>
-          {busy ? "Checking and saving…" : "Check Merriam-Webster"}
+          {saving
+            ? "Saving words…"
+            : lookup.phase === "checking"
+              ? `Checking ${Math.min(results.length + 1, lookup.total)} of ${lookup.total}…`
+              : lookup.phase === "unsaved"
+                ? "Retry saving"
+                : "Check Merriam-Webster"}
         </button>
       </form>
+      {"note" in lookup && lookup.note && (
+        <p className="inline-message" role="status">
+          {lookup.note}
+        </p>
+      )}
       {error && (
         <p className="inline-message" role="alert">
           {error}
@@ -189,7 +244,17 @@ export function OfficialWordSearch({
                 </span>
               </span>
             </h3>
-            <p>{result.message}</p>
+            <p>
+              {!result.evidence
+                ? result.message
+                : lookup.phase === "complete"
+                  ? "Verified and saved to your word list."
+                  : lookup.phase === "unsaved"
+                    ? "Verified, but not saved here yet. Retry saving to keep it."
+                    : saving
+                      ? "Saving to your word list…"
+                      : result.message}
+            </p>
             {result.sourceUrl && (
               <a
                 href={result.sourceUrl}
@@ -208,8 +273,8 @@ export function OfficialWordSearch({
         scoring rules. Earlier scores stay unchanged.
       </p>
       <div className="dialog-actions">
-        <button className="button light" disabled={busy} onClick={close}>
-          Back to board
+        <button className="button light" disabled={saving} onClick={close}>
+          {busy && !saving ? "Cancel search" : "Back to board"}
         </button>
       </div>
     </Modal>

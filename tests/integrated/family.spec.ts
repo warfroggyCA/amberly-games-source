@@ -154,7 +154,7 @@ test("real invitation/profile, persisted scoring, final history, and reduced per
     await member.getByLabel("Alice round total", { exact: true }).fill("65");
     await member.getByLabel("Bob round total", { exact: true }).fill("40");
     await member
-      .getByRole("button", { name: "Keep draft & close", exact: true })
+      .getByRole("button", { name: /^(Keep draft & close|Close to review)$/ })
       .click();
     await member.reload();
     await member
@@ -262,7 +262,7 @@ test("real invitation/profile, persisted scoring, final history, and reduced per
       .click();
     await member.getByLabel("Alice round total", { exact: true }).fill("70");
     await member
-      .getByRole("button", { name: "Keep draft & close", exact: true })
+      .getByRole("button", { name: /^(Keep draft & close|Close to review)$/ })
       .click();
     await expect(
       member.getByRole("button", { name: "Retry saved action", exact: true }),
@@ -838,7 +838,7 @@ test("real clock recovery preserves the draft and journal across retries, stale 
     page.getByText("Timing unavailable", { exact: true }).first(),
   ).toBeVisible();
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   await page.getByRole("button", { name: "Review turn", exact: true }).click();
   await page
@@ -862,7 +862,7 @@ test("real clock recovery preserves the draft and journal across retries, stale 
     page.getByText("Timing unavailable", { exact: true }).first(),
   ).toBeVisible();
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   expect(await read()).toEqual(saved);
   await page.screenshot({

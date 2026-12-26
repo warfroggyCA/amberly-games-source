@@ -85,10 +85,17 @@ test("lost save acknowledgement retries once and clears only obsolete connection
     .getByRole("button", { name: "Record 10 points", exact: true })
     .click();
   const connectionWarning = page.getByText(
-    "The connection was interrupted. Your entry is retained; retry the saved action before recording anything else.",
+    "The connection was interrupted. Your entry is kept. Retrying won’t duplicate it.",
     { exact: true },
   );
   await expect(connectionWarning).toBeVisible();
+  await expect(page.locator(".begin-play-panel")).toHaveCount(0);
+  await expect(
+    page
+      .locator(".family-pending")
+      .getByRole("button", { name: "Retry saved action" }),
+  ).toBeInViewport();
+  await expect(page.locator(".spectator-shell .error-banner")).toHaveCount(0);
   await page
     .getByRole("button", { name: "Retry saved action", exact: true })
     .click();
@@ -133,18 +140,20 @@ test("successful background refresh clears its failure without hiding local vali
   await expect(
     page
       .getByText(
-        "The connection was interrupted. Your entry is retained; retry the saved action before recording anything else.",
+        "The connection was interrupted. Showing the last shared update. Reconnecting…",
         { exact: true },
       )
       .first(),
   ).toBeVisible();
+  await expect(page.getByText(/The connection was interrupted/)).toHaveCount(1);
+  await expect(page.getByText(/retry the saved action/i)).toHaveCount(0);
   failRefresh = false;
   await page.evaluate(() =>
     document.dispatchEvent(new Event("visibilitychange")),
   );
   await expect(
     page.getByText(
-      "The connection was interrupted. Your entry is retained; retry the saved action before recording anything else.",
+      "The connection was interrupted. Showing the last shared update. Reconnecting…",
       { exact: true },
     ),
   ).toHaveCount(0);
@@ -217,6 +226,10 @@ test("Begin play retry preserves one clock start, draft, and another game", asyn
       button.click();
       button.click();
     });
+  await expect(
+    page.getByRole("button", { name: "Retry saved action", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".begin-play-panel")).toHaveCount(0);
   await page
     .getByRole("button", { name: "Retry saved action", exact: true })
     .click();

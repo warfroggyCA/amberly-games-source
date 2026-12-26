@@ -17,7 +17,11 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { createCrokinoleStore } from "../lib/crokinole-store";
+import {
+  createCrokinoleStore,
+  crokinoleReviewKey,
+} from "../lib/crokinole-store";
+import { crokinoleSaveStatus } from "../lib/save-status";
 import {
   familyRequest,
   FamilyRequestError,
@@ -32,6 +36,8 @@ import {
 import type { CrokinoleOperation } from "../lib/crokinole-contract";
 import { hasPermission } from "../lib/member-permissions";
 import { CrokinoleApp } from "./crokinole/CrokinoleApp";
+import { SCORING_LABELS } from "../lib/crokinole-labels";
+import type { CrokinoleGame } from "../domain/crokinole";
 import { CrokinoleDefaultsSettings } from "./crokinole/CrokinoleDefaultsSettings";
 import { ColourSettings } from "./crokinole/ColourSettings";
 import { TileSetSettings } from "./TileSetSettings";
@@ -40,6 +46,76 @@ import { Modal } from "./Modal";
 import { PlayTiles } from "./PlayTiles";
 import { SwipeToDelete } from "./SwipeToDelete";
 import "./family-hub.css";
+
+type WithoutReason<T> = T extends { reason: string }
+  ? Omit<T, "reason">
+  : never;
+type AdminReview = {
+  title: string;
+  message: string;
+  operation: WithoutReason<CrokinoleOperation>;
+  goHome?: boolean;
+};
+function actionLabel(operation: AdminReview["operation"], active: boolean) {
+  switch (operation.type) {
+    case "delete-practice":
+      return "Delete private test";
+    case "remove-game":
+      return active ? "End and remove game" : "Remove game";
+    case "report-concern":
+      return "Report concern";
+    case "take-over":
+      return "Become scorer";
+    case "resolve-concern":
+      return operation.outcome === "upheld"
+        ? "Uphold concern"
+        : "Dismiss concern";
+  }
+}
+
+// Keep the shortcut and the full list identifiable even during a rematch.
+// Format locally only once an authenticated client has loaded the games.
+function gameStarts(games: readonly { definition: { createdAt: string } }[]) {
+  const minutes = new Map<number, number>();
+  const minute = (date: string) => Math.floor(Date.parse(date) / 60_000);
+  const formats = new Map<boolean, Intl.DateTimeFormat>();
+  for (const { definition } of games) {
+    const key = minute(definition.createdAt);
+    minutes.set(key, (minutes.get(key) ?? 0) + 1);
+  }
+  return function renderStartTime(createdAt: string) {
+    const date = new Date(createdAt);
+    if (!Number.isFinite(date.getTime())) return null;
+    const seconds = (minutes.get(minute(createdAt)) ?? 0) > 1;
+    let format = formats.get(seconds);
+    if (!format) {
+      format = new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        second: seconds ? "2-digit" : undefined,
+      });
+      formats.set(seconds, format);
+    }
+    return <time dateTime={createdAt}>{format.format(date)}</time>;
+  };
+}
+function scrabbleTable(g: SharedState["games"][number]) {
+  return g.players.map((p) => playerDisplayName(p)).join(" vs ");
+}
+function crokinoleTable(g: CrokinoleGame) {
+  return g.definition.participants.map((p) => p.name).join(" vs ");
+}
+function progressLabel(count: number, unit: "turn" | "round") {
+  return count
+    ? `${count} ${unit}${count === 1 ? "" : "s"}`
+    : `No ${unit}s yet`;
+}
+function scrabbleProgress(g: SharedState["games"][number]) {
+  return `${progressLabel(g.turns.length, "turn")} · ${g.definition.wordBuddy ? "Word Buddy" : "Classic"}`;
+}
 
 export function FamilyHub({
   gymEnabled = false,
@@ -94,12 +170,9 @@ export function FamilyHub({
   const [recoverConfirm, setRecoverConfirm] = useState(false);
   const [showDefaults, setShowDefaults] = useState(false);
   const [equipment, setEquipment] = useState<"tiles" | "colours" | null>(null);
-  const [action, setAction] = useState<{
-    title: string;
-    message: string;
-    operation: (reason: string) => CrokinoleOperation;
-    after?: () => void;
-  } | null>(null);
+  const [action, setAction] = useState<
+    (AdminReview & { route: string; generation: number | undefined }) | null
+  >(null);
   const [reason, setReason] = useState("");
   const [working, setWorking] = useState(false);
   const actionLock = useRef(false);
@@ -120,7 +193,21 @@ export function FamilyHub({
     pathname === "/family/settings";
   const access = gameId ? state.access[gameId] : undefined;
   const draft = gameId ? state.drafts[gameId] : undefined;
+  const reviewKey = crokinoleReviewKey(game, access?.generation, draft);
   const locked = state.busy || state.pending || state.displaced || working;
+  const canScore =
+    state.creationEnabled &&
+    !!access?.canScore &&
+    hasPermission(shared.member, "scoreGames") &&
+    !state.displaced;
+  const saveStatus = crokinoleSaveStatus(state, gameId, canScore);
+  const entryIssue = state.storageError
+    ? "Device save failed. Close this panel and choose Retry storage. Keep this page open."
+    : state.pending && !state.busy
+      ? "Save interrupted. Close this panel and choose Retry saved action."
+      : gameId && state.conflicts[gameId]
+        ? "Another entry is available. Close this panel and choose which draft to keep."
+        : null;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -162,7 +249,8 @@ export function FamilyHub({
   }, [store, signOutGuardRef]);
   useEffect(() => {
     const protect = (e: BeforeUnloadEvent) => {
-      if (store.getSnapshot().storageError) {
+      const current = store.getSnapshot();
+      if (current.storageError || current.draftWrites > 0) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -181,14 +269,39 @@ export function FamilyHub({
       );
     }
   }
+  const target =
+    action &&
+    visibleGames.find((g) => g.definition.id === action.operation.gameId);
+  const currentAccess = action && state.access[action.operation.gameId];
+  const resolving =
+    action?.operation.type === "resolve-concern" ? action.operation : null;
+  const actionChanged =
+    action &&
+    (action.route !== pathname ||
+      !currentAccess ||
+      !target ||
+      target.revision !== action.operation.expectedRevision ||
+      currentAccess.generation !== action.generation ||
+      !state.creationEnabled ||
+      (resolving &&
+        !currentAccess.concerns.some(
+          (c) => c.id === resolving.concernId && !c.resolution,
+        )));
   async function doAction() {
-    if (!action || actionLock.current) return;
+    if (
+      !action ||
+      actionChanged ||
+      locked ||
+      !reason.trim() ||
+      actionLock.current
+    )
+      return;
     actionLock.current = true;
     setWorking(true);
     setError("");
     try {
-      await store.mutate(action.operation(reason.trim()));
-      action.after?.();
+      await store.mutate({ ...action.operation, reason: reason.trim() });
+      if (action.goHome) router.push("/family");
       setAction(null);
     } catch (e) {
       setError(
@@ -199,9 +312,14 @@ export function FamilyHub({
       setWorking(false);
     }
   }
-  function prompt(value: NonNullable<typeof action>) {
+  function prompt(value: AdminReview) {
     setReason("");
-    setAction(value);
+    setError("");
+    setAction({
+      ...value,
+      route: pathname,
+      generation: state.access[value.operation.gameId]?.generation,
+    });
   }
   async function openSummary(summary: GameSummary) {
     if (summary.gameType === "crokinole")
@@ -311,20 +429,30 @@ export function FamilyHub({
           </div>
         </Modal>
       )}
-      {state.pending && (
-        <div className="crokinole-notice" role="status">
-          A saved action is waiting for confirmation. Retrying cannot duplicate
-          its score.{" "}
-          <button
-            className="button light"
-            disabled={state.busy}
-            onClick={() => void store.retry().catch((e) => setError(e.message))}
-          >
-            Retry saved action
-          </button>
-        </div>
-      )}
-      {state.storageError && (
+      {state.pending &&
+        state.status !== "loading" &&
+        !state.storageError &&
+        !state.busy &&
+        !state.displaced &&
+        !state.accessLost && (
+          <div className="crokinole-notice" role="status">
+            A saved action is waiting for confirmation. Retrying cannot
+            duplicate its score.{" "}
+            <button
+              className="button light"
+              disabled={state.busy}
+              onClick={() =>
+                void store
+                  .retry(gameId)
+                  .then(() => setError(""))
+                  .catch((e) => setError(e.message))
+              }
+            >
+              Retry saved action
+            </button>
+          </div>
+        )}
+      {state.storageError && !state.displaced && !state.accessLost && (
         <div className="crokinole-notice">
           Your latest entry has not been saved on this device. Keep this page
           open.{" "}
@@ -346,7 +474,12 @@ export function FamilyHub({
           </button>
           <button
             className="button light"
-            onClick={() => void store.retry().catch((e) => setError(e.message))}
+            onClick={() =>
+              void store
+                .retry(gameId)
+                .then(() => setError(""))
+                .catch((e) => setError(e.message))
+            }
           >
             Retry storage
           </button>
@@ -402,6 +535,10 @@ export function FamilyHub({
         b.id.localeCompare(a.id),
     );
   const resumeScrabble = unfinishedScrabble[0];
+  const scrabbleStart = gameStarts(
+    pathname === "/family" ? unfinishedScrabble : [],
+  );
+  const crokinoleStart = gameStarts(pathname === "/family" ? visibleGames : []);
   const openScrabble = (id: string) =>
     sharedStore
       .openGame(id)
@@ -423,11 +560,7 @@ export function FamilyHub({
       >
         {isCrokinole && (
           <span className="crokinole-save-status" role="status">
-            {state.pending
-              ? "Waiting to confirm save"
-              : draft?.dirty
-                ? "Unfinished entry"
-                : "Saved"}
+            {saveStatus}
           </span>
         )}
       </AmberlyHeader>
@@ -546,7 +679,7 @@ export function FamilyHub({
           </div>
         ) : (
           <>
-            {gameId && state.conflicts[gameId] && (
+            {gameId && !state.pending && state.conflicts[gameId] && (
               <div className="hub-content crokinole-notice">
                 <h2>Choose the entry to keep</h2>
                 <p>
@@ -575,6 +708,7 @@ export function FamilyHub({
                       </ul>
                       <button
                         className="button light"
+                        disabled={locked}
                         onClick={() =>
                           void store
                             .resolveConflict(gameId, choice)
@@ -632,12 +766,8 @@ export function FamilyHub({
               )}
               palette={state.palette?.colours ?? []}
               match={game}
-              canScore={
-                state.creationEnabled &&
-                !!access?.canScore &&
-                hasPermission(shared.member, "scoreGames") &&
-                !state.displaced
-              }
+              reviewKey={reviewKey}
+              canScore={canScore}
               canCreate={
                 state.creationEnabled &&
                 hasPermission(shared.member, "startGames") &&
@@ -649,14 +779,9 @@ export function FamilyHub({
               }
               canPractice={shared.member.role === "superadmin"}
               busy={locked}
-              saveStatus={
-                state.pending
-                  ? "Waiting to confirm save"
-                  : draft?.dirty
-                    ? "Unfinished entry"
-                    : "Saved"
-              }
-              draft={draft ?? null}
+              saveStatus={saveStatus}
+              entryIssue={entryIssue}
+              draft={canScore ? (draft ?? null) : null}
               onDraftChange={(entry) => {
                 if (gameId) store.setDraft(gameId, entry);
               }}
@@ -677,7 +802,9 @@ export function FamilyHub({
                 );
                 router.push(`/family/crokinole/${definition.id}`);
               }}
-              onCommand={(command) => store.command(gameId!, command)}
+              onCommand={(command) =>
+                store.command(gameId!, command, reviewKey)
+              }
               onSavePalette={async (colours, baseRevision) => {
                 await store.mutate({
                   type: "save-palette",
@@ -709,13 +836,12 @@ export function FamilyHub({
                             title: "Become this game’s scorer?",
                             message:
                               "Your account can score from any device. The previous scorer becomes a viewer; their unsent entry is not submitted.",
-                            operation: (reason) => ({
+                            operation: {
                               type: "take-over",
                               gameId: game.definition.id,
                               expectedRevision: game.revision,
                               generation: access.generation,
-                              reason,
-                            }),
+                            },
                           })
                         }
                       >
@@ -730,12 +856,11 @@ export function FamilyHub({
                         title: "Report a concern",
                         message:
                           "A family administrator can review this match. The recorded scores remain unchanged.",
-                        operation: (reason) => ({
+                        operation: {
                           type: "report-concern",
                           gameId: game.definition.id,
                           expectedRevision: game.revision,
-                          reason,
-                        }),
+                        },
                       })
                     }
                   >
@@ -760,14 +885,13 @@ export function FamilyHub({
                               prompt({
                                 title: `${outcome === "upheld" ? "Uphold" : "Dismiss"} this concern?`,
                                 message: c.reason,
-                                operation: (reason) => ({
+                                operation: {
                                   type: "resolve-concern",
                                   gameId: game.definition.id,
                                   expectedRevision: game.revision,
                                   concernId: c.id,
                                   outcome,
-                                  reason,
-                                }),
+                                },
                               })
                             }
                           >
@@ -790,16 +914,16 @@ export function FamilyHub({
                                   : "Remove game?",
                             message:
                               "This stops further scoring and removes the game from Home, History and player records. Saved scores and the removal reason are retained in the internal audit archive. Unsent entries are not included.",
-                            operation: (reason) => ({
+                            operation: {
                               type:
                                 game.definition.mode === "practice"
                                   ? "delete-practice"
                                   : "remove-game",
                               gameId: game.definition.id,
                               expectedRevision: game.revision,
-                              reason,
-                            }),
-                            after: () => router.push("/family"),
+                              generation: access.generation,
+                            },
+                            goHome: true,
                           })
                         }
                       >
@@ -916,12 +1040,18 @@ export function FamilyHub({
           ) : (
             <p>Your account cannot change shared equipment.</p>
           )}
+          <h2>Activity &amp; privacy</h2>
+          <p>
+            Family superadmins can see your email, which parts of Amberly you
+            visit and estimated active time. Activity reports don’t include your
+            private word checks or rack.
+          </p>
           <h2>History</h2>
           <button
             className="button light"
-            onClick={() => void navigate("/family/scrabble?view=records")}
+            onClick={() => void navigate("/family/records")}
           >
-            Scrabble records
+            Open Record Book
           </button>
           {hasPermission(shared.member, "exportHistory") && (
             <button className="button light" onClick={() => void download()}>
@@ -932,10 +1062,10 @@ export function FamilyHub({
       ) : (
         <main className="hub-content">
           <div className="hub-home-heading">
-            <h1>What are we playing?</h1>
+            <h1 tabIndex={-1}>What are we playing?</h1>
             <PlayTiles compact loading />
           </div>
-          <div className="hub-games">
+          <div className="hub-games hub-family-choices">
             <section
               className="hub-game"
               aria-labelledby="lobby-scrabble-title"
@@ -952,41 +1082,59 @@ export function FamilyHub({
               </div>
               <div>
                 <h2 id="lobby-scrabble-title">Scrabble</h2>
-                <p>Words, rounds and family records.</p>
-                <div className="hub-actions">
+                {resumeScrabble ? (
+                  <p id="scrabble-current" className="hub-current">
+                    <strong>{scrabbleTable(resumeScrabble)}</strong>{" "}
+                    {resumeScrabble.status === "paused"
+                      ? "Paused · "
+                      : resumeScrabble.pendingEnd
+                        ? "Final review · "
+                        : ""}
+                    {scrabbleProgress(resumeScrabble)}
+                    {shared.gameAccess[resumeScrabble.id]?.mode === "practice"
+                      ? " · Private test"
+                      : ""}
+                    {unfinishedScrabble.length > 1 &&
+                      scrabbleStart(resumeScrabble.definition.createdAt)}
+                  </p>
+                ) : (
+                  <p>Words, rounds and family records.</p>
+                )}
+              </div>
+              <div className="hub-actions">
+                {resumeScrabble && (
                   <button
-                    type="button"
-                    className="button light hub-standings-button"
-                    aria-label="Standings for Scrabble"
-                    onClickCapture={(event) => {
-                      event.stopPropagation();
-                      void navigate("/family/history?standings=scrabble");
-                    }}
+                    className="button primary"
+                    aria-describedby="scrabble-current"
+                    onClick={() => void openScrabble(resumeScrabble.id)}
                   >
-                    Standings
+                    {shared.gameAccess[resumeScrabble.id]?.scorerUserId ===
+                    userId
+                      ? "Resume game"
+                      : "View current game"}
                   </button>
-                  {resumeScrabble && (
-                    <button
-                      className="button primary"
-                      onClick={() => void openScrabble(resumeScrabble.id)}
-                    >
-                      {shared.gameAccess[resumeScrabble.id]?.scorerUserId ===
-                      userId
-                        ? "Resume game"
-                        : "View current game"}
-                    </button>
-                  )}
-                  <button
-                    className={`button ${resumeScrabble ? "light" : "primary"}`}
-                    disabled={
-                      !hasPermission(shared.member, "startGames") ||
-                      !hasPermission(shared.member, "scoreGames")
-                    }
-                    onClick={() => void navigate("/family/scrabble?view=new")}
-                  >
-                    Start game
-                  </button>
-                </div>
+                )}
+                <button
+                  className={`button ${resumeScrabble ? "light" : "primary"}`}
+                  disabled={
+                    !hasPermission(shared.member, "startGames") ||
+                    !hasPermission(shared.member, "scoreGames")
+                  }
+                  onClick={() => void navigate("/family/scrabble?view=new")}
+                >
+                  Start game
+                </button>
+                <button
+                  type="button"
+                  className="button light hub-standings-button"
+                  aria-label="Standings for Scrabble"
+                  onClickCapture={(event) => {
+                    event.stopPropagation();
+                    void navigate("/family/history?standings=scrabble");
+                  }}
+                >
+                  Standings
+                </button>
               </div>
             </section>
             <section
@@ -1002,55 +1150,69 @@ export function FamilyHub({
               </div>
               <div>
                 <h2 id="lobby-crokinole-title">Crokinole</h2>
-                <p>Singles, doubles and family rounds.</p>
-                <div className="hub-actions">
+                {resumeCroke ? (
+                  <p id="crokinole-current" className="hub-current">
+                    <strong>{crokinoleTable(resumeCroke)}</strong>{" "}
+                    {progressLabel(resumeCroke.rounds.length, "round")} ·{" "}
+                    {SCORING_LABELS[resumeCroke.definition.scoringMode]}
+                    {resumeCroke.definition.mode === "practice"
+                      ? " · Private test"
+                      : ""}
+                    {visibleGames.some(
+                      (g) => g !== resumeCroke && g.status === "active",
+                    ) && crokinoleStart(resumeCroke.definition.createdAt)}
+                  </p>
+                ) : (
+                  <p>Singles, doubles and family rounds.</p>
+                )}
+              </div>
+              <div className="hub-actions">
+                {resumeCroke && (
                   <button
-                    type="button"
-                    className="button light hub-standings-button"
-                    aria-label="Standings for Crokinole"
-                    onClickCapture={(event) => {
-                      event.stopPropagation();
-                      void navigate("/family/history?standings=crokinole");
-                    }}
+                    className="button primary"
+                    aria-describedby="crokinole-current"
+                    onClick={() =>
+                      void navigate(
+                        `/family/crokinole/${resumeCroke.definition.id}`,
+                      )
+                    }
                   >
-                    Standings
+                    {state.access[resumeCroke.definition.id]?.scorerUserId ===
+                    userId
+                      ? "Resume game"
+                      : "View current game"}
                   </button>
-                  {resumeCroke && (
+                )}
+                {state.creationEnabled &&
+                  hasPermission(shared.member, "startGames") &&
+                  hasPermission(shared.member, "scoreGames") && (
                     <button
-                      className="button primary"
+                      className={`button ${resumeCroke ? "light" : "primary"}`}
                       onClick={() =>
-                        void navigate(
-                          `/family/crokinole/${resumeCroke.definition.id}`,
-                        )
+                        resumeCroke
+                          ? setNewGameConfirm(true)
+                          : void navigate("/family/crokinole/new")
                       }
                     >
-                      {state.access[resumeCroke.definition.id]?.scorerUserId ===
-                      userId
-                        ? "Resume game"
-                        : "View current game"}
+                      Start game
                     </button>
                   )}
-                  {state.creationEnabled &&
-                    hasPermission(shared.member, "startGames") &&
-                    hasPermission(shared.member, "scoreGames") && (
-                      <button
-                        className={`button ${resumeCroke ? "light" : "primary"}`}
-                        onClick={() =>
-                          resumeCroke
-                            ? setNewGameConfirm(true)
-                            : void navigate("/family/crokinole/new")
-                        }
-                      >
-                        Start game
-                      </button>
-                    )}
-                  {!state.creationEnabled && (
-                    <span>
-                      Crokinole changes are paused. Saved games remain
-                      available.
-                    </span>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  className="button light hub-standings-button"
+                  aria-label="Standings for Crokinole"
+                  onClickCapture={(event) => {
+                    event.stopPropagation();
+                    void navigate("/family/history?standings=crokinole");
+                  }}
+                >
+                  Standings
+                </button>
+                {!state.creationEnabled && (
+                  <span>
+                    Crokinole changes are paused. Saved games remain available.
+                  </span>
+                )}
               </div>
             </section>
             {gymEnabled && (
@@ -1069,9 +1231,11 @@ export function FamilyHub({
                     className="hub-recent-game"
                     onClick={() => void openScrabble(g.id)}
                   >
-                    <strong>
-                      {g.players.map((p) => playerDisplayName(p)).join(" vs ")}
-                    </strong>
+                    <strong>{scrabbleTable(g)}</strong>
+                    <span className="hub-progress">
+                      <span>{scrabbleProgress(g)}</span>
+                      {scrabbleStart(g.definition.createdAt)}
+                    </span>
                     <span>
                       {g.status === "paused"
                         ? "Paused"
@@ -1109,14 +1273,18 @@ export function FamilyHub({
                         void navigate(`/family/crokinole/${g.definition.id}`)
                       }
                     >
-                      <strong>
-                        {g.definition.participants
-                          .map((p) => p.name)
-                          .join(" vs ")}
-                      </strong>
+                      <strong>{crokinoleTable(g)}</strong>
+                      <span className="hub-progress">
+                        <span>{progressLabel(g.rounds.length, "round")}</span>
+                        {crokinoleStart(g.definition.createdAt)}
+                      </span>
                       <span>
-                        {g.status.replaceAll("_", " ")} · {g.rounds.length}{" "}
-                        rounds
+                        {g.status === "active"
+                          ? "In progress"
+                          : g.status === "ended_early"
+                            ? "Ended early"
+                            : "Completed"}{" "}
+                        · {SCORING_LABELS[g.definition.scoringMode]}
                         {g.definition.mode === "practice"
                           ? " · Private test"
                           : ""}
@@ -1133,12 +1301,13 @@ export function FamilyHub({
                           title: "Delete this private test?",
                           message:
                             "This test will disappear from game lists. Its internal audit stays retained.",
-                          operation: (reason) => ({
+                          operation: {
                             type: "delete-practice",
                             gameId: g.definition.id,
                             expectedRevision: g.revision,
-                            reason,
-                          }),
+                            generation:
+                              state.access[g.definition.id]?.generation,
+                          },
                         })
                       }
                     >
@@ -1234,11 +1403,19 @@ export function FamilyHub({
       {action && (
         <Modal
           title={action.title}
+          dismissible={!working && !state.busy}
           onClose={() => {
-            if (!locked) setAction(null);
+            if (!working && !state.busy) setAction(null);
           }}
         >
-          <p>{action.message}</p>
+          {actionChanged && !working ? (
+            <p role="alert" className="crokinole-error">
+              The match or scorer changed. Review the latest match before trying
+              again.
+            </p>
+          ) : (
+            <p>{action.message}</p>
+          )}
           <label className="crokinole-field">
             Reason
             <textarea
@@ -1255,17 +1432,24 @@ export function FamilyHub({
           <div className="crokinole-actions">
             <button
               className="button light"
-              disabled={locked}
+              disabled={working || state.busy}
               onClick={() => setAction(null)}
             >
               Cancel
             </button>
             <button
-              className="button primary"
-              disabled={locked || !state.creationEnabled || !reason.trim()}
+              className={
+                action.operation.type === "remove-game" ||
+                action.operation.type === "delete-practice"
+                  ? "button danger-outline"
+                  : "button primary"
+              }
+              disabled={locked || !!actionChanged || !reason.trim()}
               onClick={() => void doAction()}
             >
-              Confirm
+              {working
+                ? "Saving…"
+                : actionLabel(action.operation, target?.status === "active")}
             </button>
           </div>
         </Modal>
@@ -1630,7 +1814,11 @@ function HubHistory({
               ))}
           </div>
           {!loading && !error && !data.games.length && (
-            <p>No games match these filters.</p>
+            <p>
+              {filter || player
+                ? "No games match these filters."
+                : "Your game history will appear here once you start playing."}
+            </p>
           )}
           {data.nextCursor && (
             <button

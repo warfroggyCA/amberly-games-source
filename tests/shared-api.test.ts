@@ -153,6 +153,20 @@ describe("family HTTP boundary", () => {
     ).toBe(401);
     expect(mock.read).not.toHaveBeenCalled();
   });
+  it("checks the displayed account again when accepting an invitation", async () => {
+    const wrong = await join(
+      post(
+        "/api/family/join",
+        { requestId: "accept" },
+        { "x-scrabble-user": "different" },
+      ),
+    );
+    expect(wrong.status).toBe(401);
+    expect(mock.admit).not.toHaveBeenCalled();
+    const ok = await join(post("/api/family/join", { requestId: "accept" }));
+    expect(ok.status).toBe(200);
+    expect(mock.admit).toHaveBeenCalledTimes(1);
+  });
   it("does not accept identity fields in an invitation acceptance", async () => {
     expect(
       (

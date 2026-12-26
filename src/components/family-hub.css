@@ -27,6 +27,7 @@
 }
 .hub-navigation {
   display: flex;
+  flex-wrap: wrap;
   max-width: 1100px;
   margin: 0 auto;
   border-bottom: 1px solid var(--line);
@@ -99,10 +100,98 @@
   color: var(--muted);
   line-height: 1.5;
 }
+.hub-current {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  font-size: 0.95rem;
+}
+.hub-current strong,
+.hub-current time {
+  display: block;
+}
+.hub-current strong {
+  color: var(--ink);
+  font-size: 1rem;
+}
 .hub-actions {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+}
+.hub-game > .hub-actions {
+  grid-column: 1 / -1;
+  align-self: end;
+}
+.hub-family-choices {
+  gap: 18px;
+}
+.hub-family-choices .hub-game {
+  grid-template-rows: 1fr auto;
+  gap: 18px;
+}
+.hub-family-choices .hub-game p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.hub-family-choices .hub-actions .button {
+  padding-inline: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.hub-family-choices .hub-actions span {
+  flex: 1 1 100%;
+}
+@media (min-width: 651px) {
+  .hub-family-choices .hub-gym-game {
+    padding-block: 34px;
+    grid-column: 1 / -1;
+    grid-template-columns: 120px minmax(0, 1fr) auto;
+    grid-template-rows: auto;
+    column-gap: 28px;
+  }
+  .hub-family-choices .hub-gym-game .hub-actions {
+    grid-column: 3;
+    align-self: center;
+  }
+  .hub-family-choices .hub-gym-game .button {
+    min-width: 9rem;
+  }
+}
+@media (max-width: 650px) {
+  .hub-family-choices {
+    gap: 14px;
+  }
+  .hub-family-choices .hub-game {
+    padding: 16px;
+    gap: 14px 18px;
+  }
+  .hub-family-choices .hub-gym-game {
+    padding-top: 30px;
+    row-gap: 30px;
+  }
+  .hub-family-choices .hub-actions .primary:has(~ .button ~ .button) {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 360px) {
+  .hub-family-choices .hub-game {
+    padding-inline: 12px;
+    column-gap: 14px;
+  }
+  .hub-family-choices .hub-game h2 {
+    font-size: 23px;
+  }
+  .hub-family-choices .hub-actions .button {
+    padding-inline: 8px;
+  }
+  .family-hub .hub-home-heading {
+    gap: 8px;
+  }
+  .family-hub .hub-home-heading h1 {
+    font-size: 24px;
+  }
 }
 .hub-board-art {
   width: 120px;
@@ -111,6 +200,7 @@
 }
 /* The transparent mascot needs more scale than the solid board illustrations. */
 .hub-gym-art {
+  pointer-events: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -202,6 +292,26 @@
 }
 .hub-recent-game span {
   font-size: 14px;
+  overflow-wrap: anywhere;
+}
+/* A wrapping flex line inside a button can retain its previous height
+   across WebKit rotations. Give the time its own row on narrow screens. */
+.hub-recent-game .hub-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px 18px;
+  line-height: 1.4;
+}
+@media (min-width: 651px) {
+  .hub-recent-game .hub-progress {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .hub-progress time {
+    text-align: end;
+  }
+}
+.hub-progress time {
+  color: var(--muted);
 }
 .hub-recent-game:hover {
   background: var(--theme-surface, #edf0e7);
@@ -243,8 +353,14 @@
   }
   .hub-navigation {
     justify-content: space-between;
-    gap: 12px;
-    padding: 0 16px;
+    gap: 0 8px;
+    padding: 0 12px;
+  }
+  .hub-navigation button {
+    min-width: 44px;
+    flex: 1 0 min-content;
+    line-height: 1.18;
+    font-size: clamp(0.9375rem, 4vw, 1rem);
   }
   .hub-game {
     grid-template-columns: 96px minmax(0, 1fr);
@@ -419,4 +535,12 @@
 .hub-standings-button {
   min-width: 44px;
   min-height: 44px;
+}
+
+.standings-disclosure > summary {
+  min-height: 44px;
+  padding: 12px 0;
+  color: var(--forest);
+  font-weight: 650;
+  cursor: pointer;
 }

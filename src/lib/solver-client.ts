@@ -1,3 +1,4 @@
+import { terminateWorker } from "./terminate-worker";
 import { isCoordinate, isTile, type TileSupply } from "../domain/board";
 import type { MoveSearchResult, ScoredMove } from "../domain/solver";
 import type { Board, Lexicon } from "../domain/types";
@@ -139,7 +140,7 @@ export function searchMoves(
       worker.removeEventListener("message", message);
       worker.removeEventListener("error", failure);
       worker.removeEventListener("messageerror", decodeFailure);
-      worker.terminate();
+      terminateWorker(worker);
       resolve(result);
     };
     const abort = () => finish(cancelled());

@@ -17,6 +17,9 @@ test("invitation opens the linked profile, preserves rejected input, then enters
   let fail = true;
   let operation: SharedOperation | undefined;
   await page.route("**/api/family/join", (route) => {
+    expect(route.request().headers()["x-scrabble-user"]).toBe(
+      family.member.userId,
+    );
     accepted = true;
     return route.fulfill({ json: { accepted: true } });
   });
@@ -24,7 +27,7 @@ test("invitation opens the linked profile, preserves rejected input, then enters
     if (!accepted)
       return route.fulfill({
         status: 403,
-        json: { error: "Accept your invitation." },
+        json: { error: "Accept your invitation.", code: "NOT_A_MEMBER" },
       });
     if (route.request().method() === "GET")
       return route.fulfill({ json: family });
@@ -73,6 +76,10 @@ test("invitation opens the linked profile, preserves rejected input, then enters
   await expect(
     page.getByRole("heading", { name: "What are we playing?" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "What are we playing?" }),
+  ).toBeInViewport();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   expect(operation).toMatchObject({
     type: "complete-profile",
     id: "doug",

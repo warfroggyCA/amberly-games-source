@@ -238,3 +238,72 @@ test("unavailable recovery reads after reload keep sharing paused", async ({
     page.getByRole("alert").filter({ hasText: /sharing is still paused/i }),
   ).toBeVisible();
 });
+
+test("a device write failure keeps the scoring draft through retry and a private check", async ({
+  page,
+}) => {
+  const f = await setup(page);
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (
+      ...args: Parameters<typeof original>
+    ) {
+      const value = args[0] as {
+        drafts?: Record<string, { placements?: unknown[] }>;
+      };
+      if (
+        this.name === "workspaces" &&
+        !document.body.hasAttribute("data-storage-ready") &&
+        Object.values(value?.drafts ?? {}).some((d) => d.placements?.length)
+      ) {
+        throw new DOMException("Simulated write failure", "QuotaExceededError");
+      }
+      return original.apply(this, args);
+    };
+  });
+  await letters(page);
+  const retry = page.getByRole("button", { name: "Retry draft save" });
+  const menu = page.getByRole("button", { name: "Open game menu" });
+  await expect(retry).toBeVisible();
+  await menu.click();
+  await page
+    .getByRole("dialog", { name: "Amberly Games" })
+    .getByRole("button", { name: "Close dialog" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Expand score panel" }),
+  ).toBeInViewport();
+  const testWords = page.getByRole("button", {
+    name: "Test words",
+    exact: true,
+  });
+  await expect(page.locator(".save-state")).toHaveText("Draft not saved");
+  await expect(testWords).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Skip turn", exact: true }),
+  ).toBeDisabled();
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  await retry.click();
+  await expect(retry).toBeVisible();
+  await expect(testWords).toBeDisabled();
+  await page.getByRole("button", { name: "Back to leaderboard" }).click();
+  await page.getByRole("button", { name: "Keep editing", exact: true }).click();
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  expect(
+    f.posts.some((x) => (x as { placements?: unknown[] }).placements?.length),
+  ).toBe(false);
+  await page.evaluate(() =>
+    document.body.setAttribute("data-storage-ready", "true"),
+  );
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator(".save-state")).toHaveText("Draft · not recorded");
+  await testWords.click();
+  await expect(page.locator(".square.fresh")).toHaveCount(0);
+  await page.getByRole("button", { name: "Score game", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Resume live draft", exact: true })
+    .click();
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  expect(f.requests.some((x) => x.includes('"type":"play"'))).toBe(false);
+});

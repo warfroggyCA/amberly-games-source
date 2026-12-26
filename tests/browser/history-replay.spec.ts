@@ -116,6 +116,13 @@ test("main History replays an unhydrated Scrabble result and restores filters, f
   const board = await page.locator(".game-replay .board-grid").boundingBox();
   expect(board!.width).toBeGreaterThanOrEqual(200);
   expect(board!.height).toBeGreaterThanOrEqual(200);
+  expect(board!.y + board!.height).toBeLessThanOrEqual(
+    page.viewportSize()!.height + 1,
+  );
+  expect(
+    (await page.getByRole("region", { name: "Replay controls" }).boundingBox())!
+      .y,
+  ).toBeGreaterThanOrEqual(0);
   await page.screenshot({
     path: info.outputPath("main-history-replay-viewer.png"),
     fullPage: true,
@@ -320,4 +327,93 @@ test("unchanged replay remains at the chosen step across conditional polls", asy
     .toBeGreaterThan(reads);
   await expect(page.getByRole("slider")).toHaveValue("1");
   expect(fixture.writes).toEqual([]);
+});
+
+test("replay clears on a dropped connection and resumes after an authorized retry", async ({
+  page,
+}) => {
+  const f = await setup(page);
+  await page.goto("/family/history");
+  await page.getByRole("button", { name: /^Replay Doug and Erin/ }).click();
+  const board = page.getByRole("region", { name: "Recorded game replay" });
+  await expect(board).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByRole("slider")).toHaveValue("1");
+  await page.route(/\/api\/family\?.*replay=1/, (route) => route.abort(), {
+    times: 1,
+  });
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Replay paused" }),
+  ).toBeVisible();
+  await expect(board).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry replay" }).click();
+  await expect(board).toBeVisible();
+  await expect(page.getByRole("slider")).toHaveValue("1");
+  expect(f.writes).toEqual([]);
+});
+
+test("a final score concern explains its effect, keeps the reason during save and recovers after a rejection", async ({
+  page,
+}) => {
+  const fixture = await setup(page);
+  await page.goto("/family/history");
+  await page
+    .locator(".hub-recent-game")
+    .filter({ hasText: "scrabble" })
+    .click();
+  await page
+    .getByRole("button", { name: "Open game menu", exact: true })
+    .click();
+  const open = page.getByRole("button", {
+    name: "Report a concern",
+    exact: true,
+  });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Report a game concern" });
+  await expect(dialog).toContainText("Final scores stay locked");
+  await expect(dialog).toContainText("out of records");
+  await expect(dialog).not.toContainText("Scoring can continue");
+  const reason = dialog.getByRole("textbox", { name: "What needs reviewing?" });
+  await reason.fill("The last tile was a blank.");
+  let release!: () => void;
+  const pending = new Promise<void>((done) => {
+    release = done;
+  });
+  let posts = 0;
+  await page.route("**/api/family", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts++;
+    expect(route.request().postDataJSON().operation).toMatchObject({
+      type: "report-protest",
+      gameId: fixture.game.id,
+      reason: "The last tile was a blank.",
+    });
+    await pending;
+    await route.fulfill({
+      status: 409,
+      json: {
+        error: "Please review the game before trying again.",
+        code: "REVISION_CONFLICT",
+      },
+    });
+  });
+  await dialog.getByRole("button", { name: "Submit concern" }).click();
+  try {
+    await expect(
+      dialog.getByRole("button", { name: "Close dialog" }),
+    ).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(reason).toHaveValue("The last tile was a blank.");
+  } finally {
+    release();
+  }
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(reason).toHaveValue("The last tile was a blank.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toBe(1);
 });

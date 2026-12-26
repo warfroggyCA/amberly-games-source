@@ -19,7 +19,11 @@ import type {
   Tile,
 } from "./types";
 
-function fail(code: string, message: string, words?: string[]): MoveResult {
+function fail(
+  code: string,
+  message: string,
+  words?: string[],
+): Extract<MoveResult, { ok: false }> {
   return { ok: false, error: { code, message, ...(words ? { words } : {}) } };
 }
 const key = (row: number, col: number) => `${row},${col}`;
@@ -32,6 +36,27 @@ export function scoreMove(
   availableTiles = 7,
   tileSupply: TileSupply = LETTER_COUNTS,
 ): MoveResult {
+  const position = prepareMoveScorer(
+    board,
+    lexicon,
+    availableTiles,
+    tileSupply,
+  );
+  return position.ok ? position.score(placements) : position;
+}
+
+/**
+ * A search evaluates many placements on one position. Snapshot that position
+ * once per search. Only rows touched by a placement need new storage. Each
+ * candidate still goes through the same checks as a recorded move, including
+ * the live word reference. Never reuse this snapshot across positions.
+ */
+export function prepareMoveScorer(
+  board: Board,
+  lexicon: Lexicon,
+  availableTiles: number,
+  tileSupply: TileSupply = LETTER_COUNTS,
+) {
   if (!isTileSupply(tileSupply))
     return fail(
       "INVALID_TILE_SUPPLY",
@@ -42,8 +67,13 @@ export function scoreMove(
       "INVALID_BOARD",
       "The board must contain 15 rows of 15 valid squares.",
     );
+  const snapshot = board.map((row) =>
+    row.map((tile) => (tile === null ? null : Object.freeze({ ...tile }))),
+  );
+  for (const row of snapshot) Object.freeze(row);
+  let unplayed: Record<string, number>;
   try {
-    countUnplayed(board, tileSupply);
+    unplayed = countUnplayed(snapshot, tileSupply);
   } catch {
     return fail(
       "INVALID_INVENTORY",
@@ -60,6 +90,32 @@ export function scoreMove(
       "Available rack tiles must be an integer between 0 and 7.",
     );
   }
+  const opening = snapshot.every((row) => row.every((tile) => tile === null));
+  return {
+    ok: true as const,
+    board: Object.freeze(snapshot) as Board,
+    opening,
+    unplayed: Object.freeze(unplayed),
+    score: (placements: readonly Placement[]) =>
+      scorePlacement(
+        snapshot,
+        placements,
+        lexicon,
+        availableTiles,
+        unplayed,
+        opening,
+      ),
+  };
+}
+
+function scorePlacement(
+  board: (Tile | null)[][],
+  placements: readonly Placement[],
+  lexicon: Lexicon,
+  availableTiles: number,
+  unplayed: Readonly<Record<string, number>>,
+  opening: boolean,
+): MoveResult {
   if (!Array.isArray(placements) || placements.length === 0)
     return fail(
       "EMPTY_PLACEMENT",
@@ -108,10 +164,11 @@ export function scoreMove(
   if (!across && !down)
     return fail("NOT_IN_LINE", "New tiles must lie in one row or one column.");
   draft.sort((a, b) => a.row - b.row || a.col - b.col);
-  const next: (Tile | null)[][] = board.map((row) =>
-    row.map((tile) => (tile === null ? null : { ...tile })),
-  );
-  for (const p of draft) next[p.row][p.col] = p.tile;
+  const next = board.slice();
+  for (const p of draft) {
+    if (next[p.row] === board[p.row]) next[p.row] = board[p.row].slice();
+    next[p.row][p.col] = p.tile;
+  }
   const first = draft[0];
   const last = draft[draft.length - 1];
   for (
@@ -129,7 +186,6 @@ export function scoreMove(
       );
     }
   }
-  const opening = board.every((row) => row.every((tile) => tile === null));
   if (opening) {
     if (!placed.has(key(7, 7)))
       return fail(
@@ -158,13 +214,13 @@ export function scoreMove(
       "The placement must connect to the existing board.",
     );
   }
-  try {
-    countUnplayed(next, tileSupply);
-  } catch {
-    return fail(
-      "INVALID_INVENTORY",
-      "This placement uses more physical tiles than the set allows. Check blanks and letters.",
-    );
+  const remaining = { ...unplayed };
+  for (const { tile } of draft) {
+    if (--remaining[tile.blank ? "?" : tile.letter] < 0)
+      return fail(
+        "INVALID_INVENTORY",
+        "This placement uses more physical tiles than the set allows. Check blanks and letters.",
+      );
   }
   const words = scoreFormedWords(next, draft);
   if (words.length === 0)
@@ -207,16 +263,13 @@ export function scoreMove(
       invalid,
     );
   const bingo = draft.length === 7 ? 50 : 0;
-  const immutableBoard: Board = Object.freeze(
-    next.map((row) =>
-      Object.freeze(
-        row.map((tile) => (tile === null ? null : Object.freeze(tile))),
-      ),
-    ),
-  );
+  for (const { row, tile } of draft) {
+    Object.freeze(tile);
+    Object.freeze(next[row]);
+  }
   return {
     ok: true,
-    board: immutableBoard,
+    board: Object.freeze(next),
     words,
     score: words.reduce((sum, word) => sum + word.score, 0) + bingo,
     bingo,

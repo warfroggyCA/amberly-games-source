@@ -8,10 +8,12 @@ export function GymEntryCard({
   href?: string;
 }) {
   return (
-    <section className="hub-game">
+    <section className="hub-game hub-gym-game">
       <div className="hub-board-art hub-gym-art">
         <Image
           src="/gym/scarlett-shared.webp"
+          loading="eager"
+          fetchPriority="low"
           alt="Scarlett lifting Scrabble weights"
           width={180}
           height={180}
@@ -20,8 +22,9 @@ export function GymEntryCard({
       </div>
       <div>
         <h2>Scrabble Gym</h2>
-        <p>Practice &amp; training</p>
-        <p>Fresh boards, hints and coaching.</p>
+        <p>Practise on fresh boards with hints and coaching.</p>
+      </div>
+      <div className="hub-actions">
         {onOpen ? (
           <button className="button primary" onClick={onOpen}>
             Open Gym

@@ -237,3 +237,25 @@ for (const sample of [
     );
   });
 }
+
+test("A fresh puzzle shows the effect of coaching before the first tile", async ({
+  page,
+}) => {
+  await page.goto("/gym-lab");
+  const assisted = page.getByRole("radio", {
+    name: "With coaching",
+    exact: true,
+  });
+  await expect(assisted).toBeChecked();
+  await expect(page.getByText(/counts as assisted practice/)).toBeVisible();
+  await page.getByRole("radio", { name: "On my own", exact: true }).check();
+  await expect(page.getByText(/unassisted first try/)).toBeVisible();
+  await page
+    .getByRole("button", { name: "Start practice", exact: true })
+    .click();
+  await expect(page.locator(".gym-board")).toBeVisible({ timeout: 25000 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "Live score coaching", exact: true }),
+  ).not.toBeChecked();
+});

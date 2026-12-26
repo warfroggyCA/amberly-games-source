@@ -227,3 +227,23 @@ test("independent: leaving unconfirmed test clears it and preserves parked scori
   await expect.poll(() => f.posts.length).toBeGreaterThan(count);
   expect(JSON.stringify(f.posts)).not.toContain('"letter":"Q"');
 });
+test("clearing test letters leaves the live scorer’s direction unchanged", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.getByRole("button", { name: /Word direction: auto/ }).click();
+  await page
+    .getByRole("button", { name: "Word direction: chosen across" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Word direction: chosen down" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Test words" }).click();
+  await enter(page);
+  await page.getByRole("button", { name: "Clear entered tiles" }).click();
+  await page.getByRole("button", { name: "Score game" }).click();
+  await expect(
+    page.getByRole("button", { name: "Word direction: chosen down" }),
+  ).toBeVisible();
+  await expect(page.locator(".square.fresh")).toHaveCount(0);
+});

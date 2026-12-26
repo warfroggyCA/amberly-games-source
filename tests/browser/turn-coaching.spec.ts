@@ -121,12 +121,25 @@ test("guest privately compares the original turn with distinct medals; reload lo
   await page
     .getByRole("button", { name: "Review this turn", exact: true })
     .click();
-  await expect(page.getByRole("button", { name: /^gold ·/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^gold ·/ })).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: /^Actual play/ }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole("group", { name: "Move comparison" }),
+  ).toContainText("tied placements");
   await expect(page.getByRole("button", { name: /^silver ·/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^bronze ·/ })).toBeVisible();
   await expect(page.locator(".coaching-board .fresh")).toHaveCount(3);
   await page.getByRole("button", { name: /^gold ·/ }).click();
-  await expect(page.locator(".coaching-board")).toBeVisible();
+  const board = page.locator(".coaching-board");
+  await expect(board).toBeVisible();
+  const close = page.getByRole("button", { name: "Close dialog", exact: true });
+  // click() alone scrolls a missing exit back into view.
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await board.evaluate((node) => node.scrollIntoView({ block: "end" }));
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await expect(board).toBeInViewport();
   await fitsWidth(page);
   await page.screenshot({
     path: info.outputPath("private-turn-coaching.png"),
@@ -138,6 +151,19 @@ test("guest privately compares the original turn with distinct medals; reload lo
     () => (window as typeof window & { rackWrites: string[] }).rackWrites,
   );
   expect(stored.some((t) => t.includes("CATEIRS"))).toBe(false);
+  // Clearing a medal selection by editing the rack returns to the actual play.
+  await page.getByRole("button", { name: "Edit rack", exact: true }).click();
+  await expect(rack).toBeFocused();
+  await expect(rack).toHaveValue("CATEIRS");
+  await rack.fill("CAT");
+  await expect(
+    page.getByRole("button", { name: "Review this turn", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: /^Actual play/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".coaching-board .fresh")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: /^gold ·/ })).toHaveCount(0);
   await page.reload();
   await page
     .getByRole("button", { name: "Post-turn coaching", exact: true })
@@ -195,12 +221,33 @@ test("changing seats and closing cancel private analysis without stale errors", 
   page,
 }) => {
   const f = await setup(page);
+  await page.evaluate(() => {
+    const terminate = Worker.prototype.terminate;
+    Worker.prototype.terminate = function () {
+      // Deliver the cancellation at shutdown. WebKit removes all listeners
+      // inside native terminate(), while Chromium can deliver this even later.
+      const event = new ErrorEvent("error", {
+        message:
+          "Uncaught NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script failed to load.",
+        cancelable: true,
+      });
+      this.dispatchEvent(event);
+      document.documentElement.dataset.handledCancellation = String(
+        event.defaultPrevented,
+      );
+      terminate.call(this);
+    };
+  });
   await page.getByLabel("Registered turn").selectOption(f.game.turns[0].id);
   await page.getByLabel(/^Full rack before/).fill("CATEIRS");
   await page
     .getByRole("button", { name: "Review this turn", exact: true })
     .click();
   await page.getByLabel("Your seat").selectOption("b");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-handled-cancellation",
+    "true",
+  );
   await expect(
     page.getByText(
       "Review becomes available after your first registered turn.",
@@ -210,4 +257,43 @@ test("changing seats and closing cancel private analysis without stale errors", 
   await expect(page.getByRole("button", { name: /^gold ·/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Close dialog", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("an interrupted guest position can be retried directly and cancelled before a late reply", async ({
+  page,
+}) => {
+  const f = await setup(page);
+  let calls = 0;
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/watch/coaching?*", async (route) => {
+    calls++;
+    if (calls === 1)
+      return route.fulfill({
+        status: 503,
+        json: { error: "Test unavailable" },
+      });
+    if (calls === 2) await paused;
+    return route.fallback();
+  });
+  const turn = page.getByLabel("Registered turn");
+  await turn.selectOption(f.game.turns[0].id);
+  const retry = page.getByRole("button", {
+    name: "Retry turn review",
+    exact: true,
+  });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect.poll(() => calls).toBe(2);
+  await page
+    .getByRole("button", { name: "Cancel loading", exact: true })
+    .click();
+  release();
+  await expect(turn).toHaveValue("");
+  await expect(page.getByLabel(/^Full rack before/)).toHaveCount(0);
+  await turn.selectOption(f.game.turns[0].id);
+  await expect(page.getByLabel(/^Full rack before/)).toHaveValue("");
+  expect(calls).toBe(3);
 });

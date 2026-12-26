@@ -7,10 +7,10 @@
   --surface: #fffcf4;
   --ink: #233f33;
   --forest: #1b4e38;
-  --muted: #69705f;
+  --muted: #535e4d;
   --line: #c7c5ad;
   --tile: #f0dfb9;
-  --focus: #b88937;
+  --focus: #95621f;
 }
 @media (prefers-color-scheme: dark) {
   :root {

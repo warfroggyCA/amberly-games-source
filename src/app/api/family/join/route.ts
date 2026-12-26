@@ -23,6 +23,11 @@ export async function POST(request: Request) {
     if (!context)
       throw new HttpError(503, "Family sign-in is not configured yet.");
     const user = await context.requireUser();
+    if (request.headers.get("x-scrabble-user") !== user.id)
+      throw new HttpError(
+        401,
+        "Your signed-in account changed. Reload before accepting the invitation.",
+      );
     const result = await getSharedRepository().admit(
       { userId: user.id, email: user.email, emailVerified: true },
       configuredFamilyId(),

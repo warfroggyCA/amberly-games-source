@@ -1,3 +1,4 @@
+import { terminateWorker } from "./terminate-worker";
 import type { CoachingPosition } from "../domain/turn-coaching";
 import type { CoachingAnswer } from "./coaching.worker";
 
@@ -22,7 +23,7 @@ export function analyseTurn(
       settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
-      worker.terminate();
+      terminateWorker(worker);
       if (answer) resolve(answer);
       else reject(new Error(message));
     };
@@ -39,8 +40,15 @@ export function analyseTurn(
     worker.onmessage = (event) => finish(event.data as CoachingAnswer);
     worker.onerror = () =>
       finish(undefined, "The review worker could not finish.");
-    worker.onmessageerror = () =>
-      finish(undefined, "The review response could not be read.");
-    worker.postMessage({ position, rack });
+    worker.addEventListener(
+      "messageerror",
+      () => finish(undefined, "The review response could not be read."),
+      { once: true },
+    );
+    try {
+      worker.postMessage({ position, rack });
+    } catch {
+      finish(undefined, "The review could not start. Try again.");
+    }
   });
 }

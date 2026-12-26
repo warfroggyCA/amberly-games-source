@@ -1003,7 +1003,11 @@ describe("shared history refresh", () => {
         gameAccess: remote.gameAccess["game-1"],
       }),
     );
-    await store.takeOver("game-1", "Taking over as the scorer");
+    await expect(store.takeOver("game-1", "Old handoff", 6)).rejects.toThrow(
+      /Scoring changed/,
+    );
+    expect(sent()).toEqual([]);
+    await store.takeOver("game-1", "Taking over as the scorer", 7);
     expect(sent()[0].operation).toEqual({
       type: "take-over-scoring",
       gameId: "game-1",
@@ -1158,13 +1162,37 @@ it("keeps retry available when a lost turn acknowledgement explains the stale sa
 });
 
 const watchOperations = [
+  { type: "create-watch-link", gameId: "game-1", tokenHash: "c".repeat(64) },
   { type: "create-watch-link", gameId: "game-1", token: "a".repeat(64) },
   { type: "revoke-watch-link", gameId: "game-1" },
 ] satisfies SharedOperation[];
 
 describe("guest viewing action acknowledgements", () => {
+  it("redacts the bearer on export without changing a pending legacy retry", async () => {
+    const store = create();
+    await store.load();
+    fetchMock.mockRejectedValueOnce(new Error("Connection interrupted"));
+    const token = "d".repeat(64);
+    await expect(
+      store.administer({ type: "create-watch-link", gameId: "game-1", token }),
+    ).rejects.toThrow();
+    let blob: Blob | undefined;
+    vi.spyOn(URL, "createObjectURL").mockImplementation((value) => {
+      blob = value as Blob;
+      return "blob:test";
+    });
+    vi.stubGlobal("document", { createElement: () => ({ click: vi.fn() }) });
+    store.exportWorkspace();
+    const data = JSON.parse(await blob!.text());
+    expect(data.pending.mutation.operation.token).toBe(
+      "[private viewing link removed]",
+    );
+    expect((await stored()).pending).toMatchObject({
+      mutation: { operation: { token } },
+    });
+  });
   it.each(watchOperations)(
-    "accepts an empty successful $type result and refreshes shared state",
+    "acknowledges $type without a redundant history read",
     async (operation) => {
       const store = create();
       await store.load();
@@ -1172,7 +1200,7 @@ describe("guest viewing action acknowledgements", () => {
       await store.administer(operation);
       expect(sent()).toHaveLength(1);
       expect(sent()[0].operation).toEqual(operation);
-      expect(fetchMock.mock.calls.at(-1)?.[1].method).toBe("GET");
+      expect(fetchMock.mock.calls.at(-1)?.[1].method).toBe("POST");
       expect(store.getSnapshot().status).toBe("ready");
       expect(store.getSnapshot().unresolved).toBe(false);
       expect(store.getSnapshot().pending).toBe(0);

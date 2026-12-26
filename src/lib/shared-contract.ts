@@ -90,6 +90,8 @@ export type SharedOperation =
   | {
       type: "delete-practice-game" | "remove-game";
       gameId: string;
+      /** Older retained removals predate the scorer-generation guard. */
+      generation?: number;
       expectedRevision: number;
       reason: string;
     }
@@ -135,6 +137,8 @@ export type SharedOperation =
       expectedGeneration: number;
       reason: string;
     }
+  | { type: "create-watch-link"; gameId: string; tokenHash: string }
+  // Previously queued requests must be retried byte for byte.
   | { type: "create-watch-link"; gameId: string; token: string }
   | { type: "revoke-watch-link"; gameId: string }
   | {

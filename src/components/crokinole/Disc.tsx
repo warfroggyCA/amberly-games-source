@@ -17,6 +17,7 @@ export function Disc({
   return (
     <span
       className="crokinole-disc"
+      role="img"
       title={label}
       aria-label={`${label} disc`}
       style={{ background: hex, color: colourForeground(hex) }}

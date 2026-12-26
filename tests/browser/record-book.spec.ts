@@ -123,14 +123,27 @@ for (const withPhoto of [false, true])
       "3 games together · 1 tie",
     );
     await expect(page.locator(".book-match")).toContainText("Level on wins");
+    await mode.selectOption("word-buddy");
+    await expect(page.locator(".book-match")).toContainText("1 game together");
+    await mode.selectOption("all");
+    await expect(page.locator(".book-match")).toContainText("3 games together");
     await fitsWidth(page);
     await page.screenshot({
       path: info.outputPath("record-book-rivalries.png"),
       fullPage: true,
     });
     await page.getByRole("button", { name: "Journal", exact: true }).click();
+    await mode.selectOption("word-buddy");
+    await expect(
+      page.locator(".book-journal-summary > span").first(),
+    ).toHaveText("1 completed game");
+    await expect(page.locator(".book-journal-entry")).toHaveCount(1);
+    await mode.selectOption("all");
     await page.getByRole("button", { name: "All games", exact: true }).click();
     await expect(page.locator(".book-journal-entry")).toHaveCount(4);
+    await expect(page.locator(".book-journal")).toContainText(
+      "Singles · Cumulative Round Totals · first to 100",
+    );
     await fitsWidth(page);
     await page.screenshot({
       path: info.outputPath("record-book-journal.png"),
@@ -146,6 +159,14 @@ for (const withPhoto of [false, true])
     await expect(page.locator(".book-journal-entry")).toHaveCount(1);
     await page.getByRole("button", { name: "Highlights", exact: true }).click();
     await expect(page.locator(".book-score")).toHaveText("100");
+    await expect(
+      page.getByRole("heading", { name: "Closest finish" }),
+    ).toBeVisible();
+    await expect(page.locator(".book-metric").first()).toHaveText("20 points");
+    await expect(
+      page.getByText(/Best word|Points per turn|unique words played/),
+    ).toHaveCount(0);
+    await fitsWidth(page);
     await expect(page.locator(".book-details")).toHaveCount(0);
   });
 

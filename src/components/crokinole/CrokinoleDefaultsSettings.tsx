@@ -6,7 +6,7 @@ import {
   type CrokinoleDefaults,
 } from "../../domain/crokinole-defaults";
 import type { CrokinoleScoringMode } from "../../domain/crokinole";
-import { SCORING_LABELS } from "./CrokinoleSetup";
+import { SCORING_LABELS } from "../../lib/crokinole-labels";
 import { CrokinoleRules } from "./CrokinoleRules";
 import { Modal } from "../Modal";
 export function CrokinoleDefaultsSettings({

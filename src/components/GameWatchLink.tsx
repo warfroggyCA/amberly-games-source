@@ -15,30 +15,42 @@ export function GameWatchLink({
   disabled: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [intent, setIntent] = useState<"replace" | "stop" | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
   async function change(revoke: boolean) {
-    if (busy.current || disabled) return;
+    if (busy.current || disabled || !intent) return;
     busy.current = true;
     setWorking(true);
     setError(null);
     setMessage(null);
+    setLink(null);
     try {
       if (revoke) {
         await store.administer({ type: "revoke-watch-link", gameId });
-        setLink(null);
         setMessage("Sharing stopped. Previous viewing links no longer work.");
       } else {
         const token = Array.from(
           crypto.getRandomValues(new Uint8Array(32)),
           (byte) => byte.toString(16).padStart(2, "0"),
         ).join("");
-        // A replacement invalidates any older link; never offer that old link after an uncertain save.
-        setLink(null);
-        await store.administer({ type: "create-watch-link", gameId, token });
+        // The durable retry queue gets only a verifier. Only this dialog
+        // sees the usable link before the scorer chooses to share it.
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(token),
+        );
+        const tokenHash = Array.from(new Uint8Array(digest), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join("");
+        await store.administer({
+          type: "create-watch-link",
+          gameId,
+          tokenHash,
+        });
         setLink(`${location.origin}/watch#${token}`);
         setMessage(
           "Your link is ready. Copy it and send it to your spectators.",
@@ -51,6 +63,7 @@ export function GameWatchLink({
           : "The viewing link could not be updated.",
       );
     } finally {
+      setIntent(null);
       busy.current = false;
       setWorking(false);
     }
@@ -85,7 +98,11 @@ export function GameWatchLink({
         <Modal
           title="Share this game"
           className="watch-share-modal"
-          onClose={() => setOpen(false)}
+          dismissible={!working}
+          onClose={() => {
+            setIntent(null);
+            setOpen(false);
+          }}
         >
           <div className="watch-share-intro">
             <span className="watch-share-tile" aria-hidden="true">
@@ -93,7 +110,10 @@ export function GameWatchLink({
             </span>
             <div>
               <span className="watch-share-eyebrow">A seat at the game</span>
-              <p>Send a link to follow every word and score, live.</p>
+              <p>
+                Anyone with the link can see the board, player names, scores and
+                shared draft tiles.
+              </p>
             </div>
           </div>
           <ul className="watch-share-details" aria-label="Viewing access">
@@ -101,7 +121,7 @@ export function GameWatchLink({
             <li>View only</li>
             <li>Valid for 7 days</li>
           </ul>
-          {link && (
+          {link && !intent && (
             <label className="field watch-share-field">
               Your viewing link
               <input
@@ -113,85 +133,118 @@ export function GameWatchLink({
               />
             </label>
           )}
-          {message && (
+          {message && !intent && (
             <p className="watch-share-status" role="status">
               {message}
             </p>
           )}
-          {error && (
+          {error && !intent && (
             <p className="error-banner" role="alert">
               {error}
             </p>
           )}
-          <div className="watch-share-actions">
-            {link ? (
+          {intent ? (
+            <div className="watch-share-confirm">
+              <p role="alert">
+                {intent === "stop"
+                  ? "Stop sharing this game? Everyone using the link will lose access."
+                  : "Create a new link? Anyone using a previous link will lose access. Send them the new one to keep watching."}
+              </p>
               <button
+                className="button light"
                 type="button"
-                className="button primary watch-share-primary"
-                disabled={working || disabled}
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(link);
-                    setMessage("Link copied. It’s ready to send.");
-                    setError(null);
-                  } catch {
-                    setError(
-                      "Select the viewing link above and copy it manually.",
-                    );
-                  }
-                }}
+                autoFocus
+                disabled={working}
+                onClick={() => setIntent(null)}
               >
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect x="8" y="8" width="12" height="13" rx="2" />
-                  <path d="M15 8V3H3v13h5" />
-                </svg>
-                Copy viewing link
+                Cancel
               </button>
-            ) : (
               <button
                 type="button"
-                className="button primary watch-share-primary"
+                className="button primary"
                 disabled={working || disabled}
-                onClick={() => void change(false)}
+                onClick={() => void change(intent === "stop")}
               >
-                {working ? "Updating…" : "Create viewing link"}
-                <span aria-hidden="true">↗</span>
-              </button>
-            )}
-            <p className="watch-share-note">
-              A new link replaces any previous link for this game.
-            </p>
-            <div className="watch-share-manage">
-              {link && (
-                <button
-                  type="button"
-                  className="text-button"
-                  disabled={working || disabled}
-                  onClick={() => void change(false)}
-                >
-                  {working ? "Updating…" : "Replace link"}
-                </button>
-              )}
-              <button
-                type="button"
-                className="text-button watch-share-stop"
-                disabled={working || disabled}
-                onClick={() => void change(true)}
-              >
-                Stop sharing
+                {working
+                  ? "Updating…"
+                  : intent === "stop"
+                    ? "Yes, stop sharing"
+                    : "Create new link"}
               </button>
             </div>
-          </div>
+          ) : (
+            <div className="watch-share-actions">
+              {link ? (
+                <button
+                  type="button"
+                  className="button primary watch-share-primary"
+                  disabled={working || disabled}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(link);
+                      setMessage("Link copied. It’s ready to send.");
+                      setError(null);
+                    } catch {
+                      setError(
+                        "Select the viewing link above and copy it manually.",
+                      );
+                    }
+                  }}
+                >
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="8" y="8" width="12" height="13" rx="2" />
+                    <path d="M15 8V3H3v13h5" />
+                  </svg>
+                  Copy viewing link
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="button primary watch-share-primary"
+                  disabled={working || disabled}
+                  onClick={() => setIntent("replace")}
+                >
+                  {working ? "Updating…" : "Create viewing link"}
+                  <span aria-hidden="true">↗</span>
+                </button>
+              )}
+              <p className="watch-share-note">
+                {link
+                  ? "Copy this link before leaving this game. It won’t be shown again after a reload."
+                  : "Only one link works at a time. A new link replaces the previous one."}
+              </p>
+              <div className="watch-share-manage">
+                {link && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={working || disabled}
+                    onClick={() => setIntent("replace")}
+                  >
+                    {working ? "Updating…" : "Replace link"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="text-button watch-share-stop"
+                  disabled={working || disabled}
+                  onClick={() => setIntent("stop")}
+                >
+                  Stop sharing
+                </button>
+              </div>
+            </div>
+          )}
         </Modal>
       )}
     </>

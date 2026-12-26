@@ -1,4 +1,5 @@
 "use client";
+import { countLabel } from "../lib/score-labels";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Board } from "../domain/types";
@@ -102,7 +103,7 @@ export function TileBagButton({
           setOpen(!open);
         }}
         aria-label={`Tiles remaining in bag: ${remaining}`}
-        title={`${remaining} tiles ${finalized ? "left" : "expected"} in the bag`}
+        title={`${countLabel(remaining, "tile")} ${finalized ? "left" : "expected"} in the bag`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}

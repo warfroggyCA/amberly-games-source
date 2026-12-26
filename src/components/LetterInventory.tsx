@@ -1,3 +1,4 @@
+import { countLabel, unitLabel } from "../lib/score-labels";
 import {
   countUnplayed,
   LETTER_COUNTS,
@@ -29,7 +30,10 @@ export function LetterInventory({
     <>
       <div className="tile-inventory-heading">
         <strong>
-          {total} tiles {finalized ? "weren’t played" : "not yet played"}
+          {countLabel(total, "tile")}{" "}
+          {finalized
+            ? unitLabel(total, "wasn’t played", "weren’t played")
+            : "not yet played"}
         </strong>
         <span>
           {expectedBagCount}{" "}

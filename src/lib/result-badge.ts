@@ -1,3 +1,4 @@
+import { pointsLabel } from "./score-labels";
 import { isValidProfilePhoto } from "./player-profile";
 import { LETTER_VALUES } from "../domain/board";
 
@@ -282,7 +283,7 @@ export async function makeResultBadge(
   ctx.shadowColor = "#231006";
   ctx.shadowOffsetY = 3;
   ctx.shadowBlur = 3;
-  const score = `${result.winners[0].score} POINTS`;
+  const score = pointsLabel(result.winners[0].score).toUpperCase();
   fitText(ctx, score, 80, 780);
   const letters = Array.from(score);
   const widths = letters.map((letter) => ctx.measureText(letter).width);

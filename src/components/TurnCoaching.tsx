@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel } from "../lib/score-labels";
 import { useEffect, useRef, useState } from "react";
 import type { GameState } from "../domain/game";
 import {
@@ -39,6 +40,17 @@ export function TurnCoaching({
   ) : null;
 }
 
+type ReviewInput = { position: CoachingPosition; rack: string };
+type PrivateReview =
+  | { kind: "idle" }
+  | { kind: "loading" | "failed"; turnId: string }
+  | ({ kind: "ready" | "analysing" } & ReviewInput)
+  | ({
+      kind: "compared";
+      answer: CoachingAnswer;
+      choice: number;
+    } & ReviewInput);
+
 function PrivateCoaching({
   game,
   onOpen,
@@ -56,13 +68,21 @@ function PrivateCoaching({
   const [currentInput, setCurrentInput] = useState("");
   const [drawn, setDrawn] = useState("");
   const [returned, setReturned] = useState("");
-  const [turnId, setTurnId] = useState("");
-  const [position, setPosition] = useState<CoachingPosition | null>(null);
-  const [reviewInput, setReviewInput] = useState("");
-  const [answer, setAnswer] = useState<CoachingAnswer | null>(null);
-  const [choice, setChoice] = useState(-1);
+  const [reviewState, setReviewState] = useState<PrivateReview>({
+    kind: "idle",
+  });
+  const position = "position" in reviewState ? reviewState.position : null;
+  const turnId =
+    "turnId" in reviewState ? reviewState.turnId : (position?.turn.id ?? "");
+  const reviewInput = "rack" in reviewState ? reviewState.rack : "";
+  const answer = reviewState.kind === "compared" ? reviewState.answer : null;
+  const choice = reviewState.kind === "compared" ? reviewState.choice : -1;
+  const busy =
+    reviewState.kind === "loading" || reviewState.kind === "analysing";
+  function setChoice(choice: number) {
+    setReviewState((s) => (s.kind === "compared" ? { ...s, choice } : s));
+  }
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   const revision = game.revision ?? 0;
   const advanced = advanceRack(
@@ -74,45 +94,66 @@ function PrivateCoaching({
     game.expectedRackCounts?.[playerId],
   );
   if (advanced !== memory) setMemory(advanced);
-  const turns = game.turns.filter((t) => t.playerId === playerId);
+  const turns = game.turns.filter(
+    (t) => t.playerId === playerId && t.source === "human",
+  );
   const expected = game.expectedRackCounts?.[playerId];
 
   function cancel() {
     request.current?.abort();
     request.current = null;
-    setBusy(false);
+    setReviewState((s) =>
+      s.kind === "loading"
+        ? { kind: "idle" }
+        : s.kind === "analysing"
+          ? { kind: "ready", position: s.position, rack: s.rack }
+          : s,
+    );
   }
   function clearReview() {
     cancel();
-    setPosition(null);
-    setAnswer(null);
-    setReviewInput("");
-    setTurnId("");
+    setReviewState({ kind: "idle" });
     setError("");
   }
   useEffect(() => {
     const hidden = () => {
-      if (document.visibilityState !== "visible") request.current?.abort();
+      if (document.visibilityState !== "visible") cancel();
     };
     document.addEventListener("visibilitychange", hidden);
     return () => {
       document.removeEventListener("visibilitychange", hidden);
       request.current?.abort();
+      request.current = null;
     };
   }, []);
-  // A server revision change invalidates pending/results. Rack tracking has its own reconciliation.
-  useEffect(() => {
-    request.current?.abort();
-  }, [revision]);
+  // A changed revision invalidates the result. The historical position and
+  // any typed rack stay paired until the player requests a fresh review.
+  useEffect(
+    () => () => {
+      request.current?.abort();
+    },
+    [revision],
+  );
   const validPosition = position?.revision === revision ? position : null;
+  const available = turns.some((t) => t.id === turnId);
 
   async function chooseTurn(id: string) {
     clearReview();
-    setTurnId(id);
-    if (!id) return;
+    if (!id || !turns.some((t) => t.id === id)) return;
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true);
+    setReviewState({ kind: "loading", turnId: id });
+    const stillCurrent = () =>
+      request.current === controller && !controller.signal.aborted;
+    const timeout = setTimeout(() => {
+      if (!stillCurrent()) return;
+      controller.abort();
+      request.current = null;
+      setReviewState({ kind: "failed", turnId: id });
+      setError(
+        "The original turn took too long to load. Check your connection and retry.",
+      );
+    }, 12_000);
     try {
       let next: CoachingPosition | null;
       if ("events" in game) next = coachingPosition(game, id);
@@ -124,59 +165,84 @@ function PrivateCoaching({
             headers: { Authorization: `Bearer ${token}` },
             credentials: "omit",
             cache: "no-store",
+            redirect: "error",
             signal: controller.signal,
           },
         );
         if (!response.ok)
           throw Error(
-            "This turn review is unavailable. Check that your viewing link is still active.",
+            [401, 403, 404, 410].includes(response.status)
+              ? "This turn review is unavailable. Check that your viewing link is still active."
+              : "The original turn couldn’t load. Check your connection and retry.",
           );
         next = (await response.json()).position;
       }
-      if (controller.signal.aborted) return;
+      if (!stillCurrent()) return;
       if (
         !next ||
         next.gameId !== game.id ||
-        next.turn.id !== id ||
-        next.revision !== revision
+        next.turn?.id !== id ||
+        next.turn.playerId !== playerId ||
+        next.turn.source !== "human" ||
+        next.revision !== revision ||
+        !Array.isArray(next.board) ||
+        next.board.length !== 15 ||
+        next.board.some((row) => !Array.isArray(row) || row.length !== 15) ||
+        !Array.isArray(next.turn.placements) ||
+        !Array.isArray(next.turn.words)
       )
         throw Error(
           "The original position is unavailable or the game changed. Select the turn again.",
         );
-      lexiconDetails(next.lexicon); // Fail closed with a readable error for unavailable historical references.
-      setPosition(next);
-      setReviewInput(
-        next.corrected ? "" : (advanced.snapshots[id]?.join("") ?? ""),
-      );
-      setChoice(-1);
+      lexiconDetails(next.lexicon);
+      setReviewState({
+        kind: "ready",
+        position: next,
+        rack: next.corrected ? "" : (advanced.snapshots[id]?.join("") ?? ""),
+      });
     } catch (e) {
-      if (!controller.signal.aborted)
-        setError(e instanceof Error ? e.message : "Review unavailable.");
+      if (!stillCurrent()) return;
+      setReviewState({ kind: "failed", turnId: id });
+      setError(
+        e instanceof Error &&
+          !(e instanceof TypeError || e instanceof SyntaxError)
+          ? e.message
+          : "The original turn couldn’t load. Check your connection and retry.",
+      );
     } finally {
-      if (request.current === controller) setBusy(false);
+      clearTimeout(timeout);
+      if (request.current === controller) {
+        request.current = null;
+        if (controller.signal.aborted)
+          setReviewState({ kind: "failed", turnId: id });
+      }
     }
   }
   async function review() {
-    if (!validPosition) return;
-    cancel();
-    setAnswer(null);
-    setError("");
+    if (!validPosition || request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    setError("");
+    const input = { position: validPosition, rack: reviewInput };
     try {
       const rack = parsePrivateRack(reviewInput);
       validateReviewRack(validPosition, rack);
-      setBusy(true);
+      setReviewState({ kind: "analysing", ...input });
       const next = await analyseTurn(validPosition, rack, controller.signal);
-      if (!controller.signal.aborted) {
-        setAnswer(next);
-        setChoice(-1);
-      }
-    } catch (e) {
       if (request.current === controller && !controller.signal.aborted)
+        setReviewState({
+          kind: "compared",
+          ...input,
+          answer: next,
+          choice: -1,
+        });
+    } catch (e) {
+      if (request.current !== controller) return;
+      setReviewState({ kind: "ready", ...input });
+      if (!controller.signal.aborted)
         setError(e instanceof Error ? e.message : "Review unavailable.");
     } finally {
-      if (request.current === controller) setBusy(false);
+      if (request.current === controller) request.current = null;
     }
   }
   function updateRack(action: () => void) {
@@ -187,22 +253,41 @@ function PrivateCoaching({
       setError(e instanceof Error ? e.message : "Check the rack.");
     }
   }
+  const rackField = useRef<HTMLInputElement>(null);
+  const actualChoice = useRef<HTMLButtonElement>(null);
+  const reviewError = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const target = error
+      ? reviewError.current
+      : answer
+        ? actualChoice.current
+        : null;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target
+      .closest(".coaching-options")
+      ?.scrollIntoView({ block: "start", inline: "nearest" });
+    if (error) target.scrollIntoView({ block: "nearest" });
+  }, [answer, error]);
   const selectedMove =
     validPosition && (choice < 0 ? validPosition.turn : answer?.best[choice]);
   return (
     <>
       <button
         className="button light coaching-launch"
+        aria-label="Post-turn coaching"
         onClick={() => {
           onOpen?.();
           setOpen(true);
         }}
       >
-        Post-turn coaching
+        <span className="coach-full">Post-turn coaching</span>
+        <span className="coach-short">Coach</span>
       </button>
       {open && (
         <Modal
           title="Private turn coaching"
+          className="review-dialog"
           wide
           onClose={() => {
             cancel();
@@ -211,9 +296,8 @@ function PrivateCoaching({
         >
           <div className="turn-coaching">
             <p>
-              Use your own device. Racks stay only in this page’s memory:
-              reload, closing the page or changing devices loses them. Nothing
-              is synchronized. A shared screen is not private.
+              Use your own screen. Your rack stays in this page’s memory.
+              Reloading or closing the page clears it.
             </p>
             <label className="field">
               Your seat
@@ -264,7 +348,7 @@ function PrivateCoaching({
                         const rack = parsePrivateRack(currentInput);
                         if (expected === undefined || rack.length !== expected)
                           throw Error(
-                            `Enter the current ${expected ?? "known"} tiles. Use ? for a blank.`,
+                            `Enter the current ${expected == null ? "known tiles" : countLabel(expected, "tile")}. Use ? for a blank.`,
                           );
                         validateRackSupply(
                           game.board,
@@ -334,7 +418,7 @@ function PrivateCoaching({
                               ];
                               if (rack.length !== expected)
                                 throw Error(
-                                  `The completed rack must contain ${expected} tiles.`,
+                                  `The completed rack must contain ${countLabel(expected, "tile")}.`,
                                 );
                               validateRackSupply(
                                 game.board,
@@ -361,7 +445,7 @@ function PrivateCoaching({
                 <label className="field">
                   Registered turn
                   <select
-                    value={turnId}
+                    value={available ? turnId : ""}
                     onChange={(e) => void chooseTurn(e.target.value)}
                   >
                     <option value="">Choose a turn to review</option>
@@ -371,7 +455,7 @@ function PrivateCoaching({
                         {t.type === "play"
                           ? t.words.map((w) => w.word).join(" + ")
                           : t.type}{" "}
-                        · {t.score} points
+                        · {pointsLabel(t.score)}
                       </option>
                     ))}
                   </select>
@@ -381,13 +465,29 @@ function PrivateCoaching({
                     Review becomes available after your first registered turn.
                   </p>
                 )}
-                {position && !validPosition && (
+                {reviewState.kind === "loading" && (
+                  <button className="button light" onClick={clearReview}>
+                    Cancel loading
+                  </button>
+                )}
+                {reviewState.kind === "failed" && available && (
+                  <button
+                    className="button light"
+                    onClick={() => void chooseTurn(turnId)}
+                  >
+                    Retry turn review
+                  </button>
+                )}
+                {!!turnId && !available && (
+                  <p role="status">This turn is no longer in the game.</p>
+                )}
+                {position && !validPosition && available && (
                   <p role="status">
                     The game changed. Select the turn again to refresh its
                     original position.
                   </p>
                 )}
-                {position && !validPosition && (
+                {position && !validPosition && available && (
                   <button
                     className="button light"
                     onClick={() => void chooseTurn(turnId)}
@@ -411,17 +511,22 @@ function PrivateCoaching({
                         : "Uses the dictionary recorded for this turn."}
                     </p>
                     <label className="field">
-                      Full rack before this turn ({validPosition.rackCount}{" "}
-                      tiles)
+                      Full rack before this turn (
+                      {countLabel(validPosition.rackCount, "tile")})
                       <input
                         autoComplete="off"
                         spellCheck={false}
                         maxLength={14}
+                        ref={rackField}
                         value={reviewInput}
                         onChange={(e) => {
                           cancel();
-                          setAnswer(null);
-                          setReviewInput(e.target.value);
+                          setError("");
+                          setReviewState({
+                            kind: "ready",
+                            position: validPosition,
+                            rack: e.target.value,
+                          });
                         }}
                       />
                     </label>
@@ -429,13 +534,26 @@ function PrivateCoaching({
                       Use ? for a physical blank. Exclude newly drawn tiles.
                       Results are based on the rack you entered.
                     </p>
-                    <button
-                      className="button primary"
-                      disabled={busy}
-                      onClick={() => void review()}
-                    >
-                      Review this turn
-                    </button>
+                    {answer?.status === "complete" ? (
+                      <button
+                        className="button light"
+                        onClick={() => {
+                          const field = rackField.current;
+                          field?.focus();
+                          field?.scrollIntoView({ block: "center" });
+                        }}
+                      >
+                        Edit rack
+                      </button>
+                    ) : (
+                      <button
+                        className="button primary"
+                        disabled={busy}
+                        onClick={() => void review()}
+                      >
+                        Review this turn
+                      </button>
+                    )}
                     {busy && (
                       <button className="button light" onClick={cancel}>
                         Cancel analysis
@@ -443,15 +561,17 @@ function PrivateCoaching({
                     )}
                     <div
                       className="coaching-options"
+                      role="group"
                       aria-label="Move comparison"
                     >
                       <button
                         className="button light"
                         aria-pressed={choice === -1}
+                        ref={actualChoice}
                         onClick={() => setChoice(-1)}
                       >
                         Actual {validPosition.turn.type} ·{" "}
-                        {validPosition.turn.score} points
+                        {pointsLabel(validPosition.turn.score)}
                       </button>
                       {answer?.status === "complete" &&
                         answer.best.map((move, i) => (
@@ -461,22 +581,28 @@ function PrivateCoaching({
                             aria-pressed={choice === i}
                             onClick={() => setChoice(i)}
                           >
-                            {scoreMedal(move.score, answer)} · {move.score}{" "}
-                            points
+                            {scoreMedal(move.score, answer)} ·{" "}
+                            {pointsLabel(move.score)}
+                            {answer.histogram[i]?.count > 1 && (
+                              <small>
+                                {answer.histogram[i].count} tied placements
+                              </small>
+                            )}
                           </button>
                         ))}
                     </div>
                     {answer?.status === "complete" &&
+                      answer.best.length > 0 &&
                       validPosition.turn.type === "play" && (
                         <p>
                           {validPosition.turn.score === answer.best[0]?.score
                             ? "Your recorded move matched the highest placement score."
-                            : `Highest placement: ${answer.best[0]?.score ?? 0} points. Your recorded move: ${validPosition.turn.score} points.`}
+                            : `Highest placement ${pointsLabel(answer.best[0].score)} · Recorded play ${pointsLabel(validPosition.turn.score)}`}
                         </p>
                       )}
                     {selectedMove && (
                       <>
-                        <p>
+                        <p aria-live="polite">
                           {selectedMove.words
                             .map((w) => `${w.word} (${w.score})`)
                             .join(" + ")}
@@ -491,20 +617,24 @@ function PrivateCoaching({
                     {answer && (
                       <p role="status">
                         {answer.status === "complete"
-                          ? `${answer.totalMoves} legal placements checked. ${answer.best.length ? "Medals represent distinct score tiers; tied scores share a medal." : "No legal placement found."}`
+                          ? `${countLabel(answer.totalMoves, "legal placement")} checked. ${answer.best.length ? "Each medal shows one example at that score. Tied plays share a medal." : "No legal placement found."}`
                           : answer.message}
                       </p>
                     )}
                     <p>
-                      These are score leaders, not proven strategic optima.
-                      Passing or exchanging can be a strategic choice.
+                      Medals rank points for this turn. Keeping a better rack,
+                      passing or exchanging may win more points later.
                     </p>
                   </>
                 )}
               </>
             )}
             {busy && <p role="status">Preparing your private review…</p>}
-            {error && <p role="alert">{error}</p>}
+            {error && (
+              <p role="alert" tabIndex={-1} ref={reviewError}>
+                {error}
+              </p>
+            )}
           </div>
         </Modal>
       )}

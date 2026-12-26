@@ -85,6 +85,20 @@ body:has(> .game-screen) > .error-banner {
   margin: 0 0 6px;
   padding: 8px 12px;
 }
+.game-screen > main > .draft-save-error.error-banner {
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 0.875rem;
+  line-height: 1.25;
+}
+.game-screen .error-banner.draft-save-error button.button {
+  flex: none;
+  font-size: 0.875rem;
+  max-width: 8rem;
+  min-height: 44px;
+  padding: 6px 8px;
+  line-height: 1.25;
+}
 .game-screen .resizable-play.play-layout {
   flex: 1;
   min-height: 0;
@@ -333,7 +347,7 @@ body:has(> .game-screen) > .error-banner {
 }
 
 /* On a short landscape screen, seat pairs flank the board so it keeps its height. */
-@media (min-width: 601px) and (max-height: 500px) {
+@media (min-width: 521px) and (max-height: 520px) {
   .game-screen .board-workspace:not(.entry-focused) .board-table {
     --seat-width: 124px;
     --fitted-board: min(

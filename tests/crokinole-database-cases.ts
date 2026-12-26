@@ -3,7 +3,7 @@ import { recordBookGames } from "../src/lib/family-record-book";
 import { createSharedRepository } from "../src/server/shared-repository";
 import { testLexicon } from "../src/lib/test-lexicon";
 import { DEFAULT_CROKINOLE_SETTINGS } from "../src/domain/crokinole-defaults";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { describe, it, expect } from "vitest";
 import { createCrokinoleRepository } from "../src/server/crokinole-repository";
@@ -936,6 +936,99 @@ export function crokinoleDatabaseCases(
       ).toEqual(DEFAULT_CROKINOLE_SETTINGS);
     });
 
+    it("mixes reference and legacy receipts while checking current access on every retry", async () => {
+      const f = await fixture();
+      const gameId = f.definition.id;
+      const op: CrokinoleOperation = {
+        type: "create-game",
+        definition: f.definition,
+        paletteRevision: 0,
+      };
+      const receiptKey = (value: string) =>
+        "crokinole:" + createHash("sha256").update(value).digest("hex");
+      const firstId = randomUUID();
+      const first = await f.mutate(op, f.member, firstId);
+      const [row] =
+        await owner`select response,fingerprint from scrabble.requests where family_id=${f.familyId}::uuid and request_id=${receiptKey(firstId)}`;
+      expect(row.response).toEqual({
+        game: { definition: { id: gameId }, receiptVersion: 1 },
+      });
+      async function legacy(response: unknown) {
+        const token = randomUUID();
+        await owner`insert into scrabble.requests(family_id,actor_id,request_id,fingerprint,response)
+          values(${f.familyId}::uuid,${f.member.userId}::uuid,${receiptKey(token)},${row.fingerprint},${owner.json(JSON.parse(JSON.stringify(response)))})`;
+        return token;
+      }
+      const previous = await legacy(first);
+      for (const invalid of [
+        { game: { definition: { id: gameId }, receiptVersion: 2 } },
+        { game: { definition: { id: "another-match" }, receiptVersion: 1 } },
+      ])
+        await expect(
+          f.mutate(op, f.member, await legacy(invalid)),
+        ).rejects.toMatchObject({ code: "INVALID_RECEIPT" });
+      const draft: CrokinoleOperation = {
+        type: "save-draft",
+        gameId,
+        generation: 1,
+        expectedRevision: 0,
+        expectedDraftRevision: 0,
+        values: { ada: "65" },
+        editingRoundId: null,
+      };
+      const draftId = randomUUID();
+      await f.mutate(draft, f.member, draftId);
+      const [d] =
+        await owner`select response from scrabble.requests where family_id=${f.familyId}::uuid and request_id=${receiptKey(draftId)}`;
+      expect(d.response).toEqual({});
+      expect((await f.mutate(draft, f.member, draftId)).draft?.values).toEqual({
+        ada: "65",
+      });
+      await f.mutate(
+        {
+          type: "command",
+          gameId,
+          generation: 1,
+          expectedDraftRevision: 1,
+          command: {
+            type: "record_round",
+            expectedRevision: 0,
+            id: randomUUID(),
+            roundId: randomUUID(),
+            entries: [
+              { participantId: "ada", rawScore: 65 },
+              { participantId: "ben", rawScore: 40 },
+            ],
+          },
+        },
+        f.member,
+      );
+      await f.mutate({
+        type: "take-over",
+        gameId,
+        generation: 1,
+        expectedRevision: 1,
+        reason: "Continue on the other scorer’s device",
+      });
+      await f.mutate({
+        ...draft,
+        generation: 2,
+        expectedRevision: 1,
+        values: { ada: "35" },
+      });
+      for (const requestId of [firstId, previous]) {
+        const retry = await f.mutate(op, f.member, requestId);
+        expect(retry.replayed).toBe(true);
+        expect(retry.game?.rounds).toHaveLength(1);
+        expect(retry.game?.totals).toEqual({ ada: 65, ben: 40 });
+        expect(retry.game).not.toHaveProperty("receiptVersion");
+        expect(retry.access).toMatchObject({ generation: 2, canScore: false });
+        expect(retry.draft).toBeUndefined();
+      }
+      await expect(f.mutate(draft, f.member, draftId)).rejects.toMatchObject({
+        code: "SCORER_CONFLICT",
+      });
+    });
     it("atomically records a round, retries once, checks revisions and restores shared history", async () => {
       const f = await fixture();
       await f.mutate({
@@ -962,6 +1055,13 @@ export function crokinoleDatabaseCases(
       const requestId = randomUUID();
       const saved = await f.mutate(operation, f.admin, requestId);
       expect(saved.game?.totals).toEqual({ ada: 65, ben: 40 });
+      const stored =
+        await owner`select response from scrabble.requests where family_id=${f.familyId}::uuid`;
+      expect(stored).toHaveLength(2);
+      for (const receipt of stored)
+        expect(receipt.response).toEqual({
+          game: { definition: { id: f.definition.id }, receiptVersion: 1 },
+        });
       expect((await f.mutate(operation, f.admin, requestId)).replayed).toBe(
         true,
       );
@@ -1047,7 +1147,11 @@ export function crokinoleDatabaseCases(
         gameId: f.definition.id,
         expectedRevision: 0,
         reason: "Abandoned duplicate",
+        generation: 1,
       };
+      await expect(f.mutate({ ...op, generation: 2 })).rejects.toMatchObject({
+        code: "SCORER_CONFLICT",
+      });
       await expect(f.mutate(op, f.member)).rejects.toMatchObject({
         code: "FORBIDDEN",
       });

@@ -4,9 +4,7 @@ import { createGame, applyCommand } from "../../src/domain/game";
 import { testLexicon } from "../../src/lib/test-lexicon";
 import type { LiveDraft } from "../../src/lib/live-draft";
 
-test("viewer keeps provisional points separate, reconnects, and clears word selection", async ({
-  page,
-}) => {
+function openingPlay() {
   const created = createGame({
     id: "viewer-regression",
     players: [
@@ -33,8 +31,12 @@ test("viewer keeps provisional points separate, reconnects, and clears word sele
     testLexicon,
   );
   if (!played.ok) throw new Error(played.error.message);
+  return played.game;
+}
+
+function viewerFixture() {
   const game = {
-    ...played.game,
+    ...openingPlay(),
     events: undefined,
     scorerGeneration: 1,
     timingEvents: [
@@ -44,6 +46,13 @@ test("viewer keeps provisional points separate, reconnects, and clears word sele
       },
     ],
   };
+  return game;
+}
+
+test("viewer keeps provisional points separate, reconnects, and clears word selection", async ({
+  page,
+}) => {
+  const game = viewerFixture();
   let draft: LiveDraft | null = {
     gameId: game.id,
     revision: game.revision,
@@ -151,4 +160,206 @@ test("viewer keeps provisional points separate, reconnects, and clears word sele
   await expect(
     page.getByRole("button", { name: /Review turn|Undo last turn|End game/ }),
   ).toHaveCount(0);
+});
+
+for (const source of ["scoreboard", "draft"])
+  test(
+    "an empty access denial from " +
+      source +
+      " removes the board and stops both streams",
+    async ({ page }) => {
+      const game = viewerFixture();
+      let expired = false;
+      let reads = 0;
+      await page.route("**/api/watch**", (route) => {
+        const draft = new URL(route.request().url()).pathname.endsWith(
+          "/draft",
+        );
+        reads++;
+        if (expired && draft === (source === "draft"))
+          return route.fulfill({ status: draft ? 403 : 404, body: "" });
+        return route.fulfill({
+          json: draft
+            ? { revision: game.revision, generation: 1, draft: null }
+            : { game },
+        });
+      });
+      await page.goto(`/watch#${"a".repeat(64)}`);
+      const board = page.getByRole("region", { name: "Live game viewer" });
+      await expect(board).toBeVisible();
+      expired = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(page.getByRole("main").getByRole("alert")).toContainText(
+        "expired or was closed",
+      );
+      await expect(board).toHaveCount(0);
+      await expect(page.getByText("Ada", { exact: true })).toHaveCount(0);
+      const last = reads;
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await page.waitForTimeout(1150);
+      expect(reads).toBe(last);
+    },
+  );
+
+async function showCompletedViewer(
+  page: import("@playwright/test").Page,
+  points: number,
+) {
+  const game = viewerFixture();
+  // This deliberately checks the spectator projection, including a non-positive
+  // edge case. The game reducer and replay tiebreaks are exercised in game.test.
+  const scores = { ada: points, ben: points };
+  const result = {
+    winnerIds: ["ada"],
+    scores,
+    scoresBeforeAdjustments: { ada: 10, ben: 0 },
+    reason: "early",
+    assisted: false,
+    unequalTurns: true,
+    adjustments: {
+      ada: { deduction: 10 - points, transfer: 0, finalScore: points },
+      ben: { deduction: -points, transfer: 0, finalScore: points },
+    },
+  };
+  await page.route("**/api/watch", (route) =>
+    route.fulfill({
+      json: {
+        version: "complete",
+        game: { ...game, status: "finalized", result },
+      },
+    }),
+  );
+  await page.route("**/api/watch/draft", (route) =>
+    route.fulfill({ json: { draft: null } }),
+  );
+  await page.goto(`/watch#${"b".repeat(64)}`);
+}
+for (const score of [0, -2])
+  test(`viewers use the recorded tiebreak winner with a final score of ${score}`, async ({
+    page,
+  }) => {
+    await showCompletedViewer(page, score);
+    const board = page.getByRole("region", { name: "Live game viewer" });
+    const summary = board.locator(".spectator-last-turn");
+    await expect(summary).toContainText("Winner · Ada");
+    await expect(summary).toContainText("Final scores");
+    await expect(summary.locator(":scope > strong")).toHaveText(`${score} pts`);
+    await expect(
+      board.getByRole("button", { name: /Ada, .*points, winner/i }),
+    ).toBeVisible();
+    await expect(
+      board.getByRole("button", { name: /Ben, .*winner/i }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: /^Scores\./ }).click();
+    const dialog = page.getByRole("dialog", { name: "Final scores" });
+    await expect(dialog.locator(".spectator-ranking svg")).toHaveCount(1);
+    await expect(dialog).toContainText(/higher score before/i);
+    await expect(
+      dialog.getByRole("button", { name: /Ada.*winner/i }),
+    ).toBeVisible();
+  });
+
+test("viewers can pick a word without having to tap a tiny tile", async ({
+  page,
+}) => {
+  await showCompletedViewer(page, 0);
+  const scores = page.getByRole("button", { name: /^Scores\./ });
+  await expect(scores.getByText("Scores", { exact: true })).toBeVisible();
+  await scores.click();
+  const dialog = page.getByRole("dialog", { name: "Final scores" });
+  const word = dialog.getByRole("button", { name: /CAT.*Ada/ });
+  await expect(word).toBeVisible();
+  expect((await word.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await word.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  const details = page.getByRole("complementary", { name: "CAT word details" });
+  await expect(details).toBeFocused();
+  // In a short viewport, reading to the end must leave a way back in sight.
+  await page.setViewportSize({ width: 568, height: 320 });
+  const link = details.getByRole("link", { name: /Look up CAT/ });
+  await link.scrollIntoViewIfNeeded();
+  await expect(link).toBeInViewport({ ratio: 0.95 });
+  const clear = details.getByRole("button", { name: "Clear word selection" });
+  await expect(clear).toBeInViewport({ ratio: 1 });
+  expect((await clear.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const hint = page.locator(".spectator-selection > span");
+  await expect(hint).toBeHidden();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 568, height: 320 });
+  await link.press("Escape");
+  await expect(details).toHaveCount(0);
+  await expect(scores).toBeFocused();
+});
+
+test("viewers can distinguish two identical words made by one tile", async ({
+  page,
+}) => {
+  let game = openingPlay();
+  // Extend CAT to CATS, then AT downward. The O makes TO in both directions.
+  for (const [row, col, letter] of [
+    [7, 10, "S"],
+    [8, 8, "T"],
+    [8, 9, "O"],
+  ] as const) {
+    const next = applyCommand(
+      game,
+      {
+        type: "play",
+        id: "play-" + letter,
+        expectedRevision: game.revision,
+        placements: [{ row, col, tile: { letter, blank: false } }],
+      },
+      testLexicon,
+    );
+    if (!next.ok) throw new Error(next.error.message);
+    game = next.game;
+  }
+  await page.route("**/api/watch", (route) =>
+    route.fulfill({
+      json: {
+        version: "cross",
+        game: { ...game, events: undefined, scorerGeneration: 1 },
+      },
+    }),
+  );
+  await page.route("**/api/watch/draft", (route) =>
+    route.fulfill({ json: { draft: null } }),
+  );
+  await page.goto(`/watch#${"b".repeat(64)}`);
+  const scores = page.getByRole("button", { name: /^Scores\./ });
+  await scores.click();
+  const choices = page.getByRole("region", { name: "Words played" });
+  await expect(choices.getByRole("button")).toHaveCount(5);
+  await expect(choices.getByRole("button", { name: /^CAT Ada/ })).toContainText(
+    "Ada · 10 points",
+  );
+  await expect(
+    choices.getByRole("button", { name: /^CATS Ben/ }),
+  ).toContainText("Ben · 6 points");
+  const across = choices.getByRole("button", { name: /^TO .*I9 across/ });
+  await expect(across).toHaveCount(1);
+  await expect(across).toContainText("Ben · 2 points");
+  await expect(across).toContainText("4 points for the turn");
+  await across.press("Enter");
+  const panel = page.getByRole("complementary", { name: "TO word details" });
+  await expect(panel).toBeFocused();
+  const matched = page.locator('.spectator-tile[aria-pressed="true"]');
+  await expect(matched).toHaveCount(2);
+  await expect(matched.first()).toHaveAccessibleName(/^I9 T/);
+  await panel.press("Escape");
+  await expect(scores).toBeFocused();
+  await page.getByRole("button", { name: /^J9 O,/ }).press("Enter");
+  const square = page.getByRole("dialog", { name: "Words on this square" });
+  await expect(
+    square.getByRole("button", { name: /^TO .*I9 across/ }),
+  ).toHaveCount(1);
+  await square.getByRole("button", { name: /^TO .*J8 down/ }).press("Enter");
+  await expect(panel).toBeFocused();
+  await expect(matched).toHaveCount(2);
+  await expect(matched.first()).toHaveAccessibleName(/^J8 T/);
+  await panel.press("Escape");
+  await expect(scores).toBeFocused();
 });

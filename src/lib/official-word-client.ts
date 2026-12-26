@@ -4,9 +4,18 @@ import {
   type OfficialWordResult,
 } from "./official-word";
 
+export class WordCheckBusy extends Error {
+  constructor() {
+    super(
+      "Word checks are busy. Try again in a minute. Your letters are kept.",
+    );
+  }
+}
+
 export async function lookupOfficialWord(
   query: string,
   signal?: AbortSignal,
+  accountId?: string,
 ): Promise<OfficialWordResult> {
   const word = normalizeOfficialWord(query);
   const controller = new AbortController();
@@ -26,8 +35,10 @@ export async function lookupOfficialWord(
       signal: controller.signal,
       cache: "no-store",
       credentials: "same-origin",
+      ...(accountId ? { headers: { "X-Scrabble-User": accountId } } : {}),
       redirect: "error",
     });
+    if (response.status === 429) throw new WordCheckBusy();
     if (!response.ok)
       throw new Error(
         "The official word check is unavailable. Your letters have been kept; please retry.",

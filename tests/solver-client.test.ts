@@ -111,6 +111,23 @@ describe("background move-search lifecycle", () => {
     });
     expect(firstWorker().terminate).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+    // Only network errors from the cancelled import belong to teardown.
+    const late = (message: string, error: Error | null = null) => {
+      const event = Object.assign(new Event("error", { cancelable: true }), {
+        message,
+        error,
+      });
+      firstWorker().dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(late("Uncaught TypeError: bad result")).toBe(false);
+    expect(late("Load failed", new Error("bad result"))).toBe(false);
+    expect(
+      late(
+        "Uncaught NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script failed to load.",
+      ),
+    ).toBe(true);
+    expect(firstWorker().terminate).toHaveBeenCalledTimes(1);
   });
   it("covers cancellation during worker construction before registering the listener", async () => {
     const controller = new AbortController();

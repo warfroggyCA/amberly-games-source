@@ -17,8 +17,9 @@ export function GameConcerns({
     store.getSnapshot,
     store.getServerSnapshot,
   );
-  const [dialog, setDialog] = useState<"report" | "review" | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<
+    { type: "report" } | { type: "review"; id: string } | null
+  >(null);
   const [reportReason, setReportReason] = useState("");
   const [reportedFor, setReportedFor] = useState("");
   const [reviewReason, setReviewReason] = useState("");
@@ -31,7 +32,10 @@ export function GameConcerns({
   const protests = access.protests;
   const pending = protests.filter((p) => !p.resolution);
   const upheld = protests.some((p) => p.resolution?.outcome === "upheld");
-  const current = protests.find((p) => p.id === selected);
+  const current =
+    dialog?.type === "review"
+      ? protests.find((p) => p.id === dialog.id)
+      : undefined;
   const admin = hasPermission(state.shared?.member, "resolveConcerns");
   const disabled = working || !!state.pending || !!state.unresolved;
   const timestamp = (value: string) =>
@@ -41,14 +45,14 @@ export function GameConcerns({
     });
   async function submit() {
     if (busy.current || disabled || !dialog) return;
-    if (dialog === "review" && (!current || current.resolution || !admin))
+    if (dialog.type === "review" && (!current || current.resolution || !admin))
       return;
     busy.current = true;
     setWorking(true);
     setError(null);
     try {
       await store.administer(
-        dialog === "report"
+        dialog.type === "report"
           ? {
               type: "report-protest",
               gameId: game.id,
@@ -67,7 +71,6 @@ export function GameConcerns({
       setReportReason("");
       setReportedFor("");
       setReviewReason("");
-      setSelected(null);
     } catch (e) {
       setError(
         e instanceof Error
@@ -126,11 +129,10 @@ export function GameConcerns({
                         className="button light"
                         disabled={disabled}
                         onClick={() => {
-                          setSelected(p.id);
                           setOutcome("dismissed");
                           setReviewReason("");
                           setError(null);
-                          setDialog("review");
+                          setDialog({ type: "review", id: p.id });
                         }}
                       >
                         Review concern
@@ -148,7 +150,7 @@ export function GameConcerns({
         disabled={disabled}
         onClick={() => {
           setError(null);
-          setDialog("report");
+          setDialog({ type: "report" });
         }}
       >
         Report a concern
@@ -156,11 +158,14 @@ export function GameConcerns({
       {dialog && (
         <Modal
           title={
-            dialog === "report"
+            dialog.type === "report"
               ? "Report a game concern"
               : "Review this concern"
           }
-          onClose={() => setDialog(null)}
+          dismissible={!working}
+          onClose={() => {
+            if (!busy.current) setDialog(null);
+          }}
         >
           <form
             className="concern-form"
@@ -169,12 +174,12 @@ export function GameConcerns({
               void submit();
             }}
           >
-            {dialog === "report" ? (
+            {dialog.type === "report" ? (
               <>
                 <p>
-                  The game will remain in history, with records held until an
-                  authorized reviewer resolves the concern. Scoring can
-                  continue.
+                  {game.status === "finalized"
+                    ? "Final scores stay locked. This game stays in history and out of records during review. A reviewer can restore eligibility or exclude the game."
+                    : "Scoring can continue. This game stays in history and out of records during review."}
                 </p>
                 <label className="field">
                   Reporting for someone else? (optional)
@@ -187,8 +192,8 @@ export function GameConcerns({
                   />
                 </label>
                 <p className="muted">
-                  You can record a guest’s concern without asking them to sign
-                  in. It will show that you reported it on their behalf.
+                  Family members can read this note. Include only the details
+                  they need to check the game.
                 </p>
                 <label className="field">
                   What needs reviewing?
@@ -227,10 +232,9 @@ export function GameConcerns({
                   </select>
                 </label>
                 <p className="muted">
-                  Clearing a concern restores only the game’s normal
-                  eligibility. Beta, assisted, practice and other excluded
-                  results stay excluded. Original scores and review history are
-                  retained.
+                  Clearing a concern restores the game’s usual eligibility.
+                  Other reasons for exclusion still apply. The original scores
+                  and the review stay in history.
                 </p>
                 <label className="field">
                   Reason for this decision
@@ -254,6 +258,7 @@ export function GameConcerns({
               <button
                 type="button"
                 className="button light"
+                disabled={working}
                 onClick={() => setDialog(null)}
               >
                 Cancel
@@ -262,7 +267,7 @@ export function GameConcerns({
                 className="button primary"
                 disabled={
                   disabled ||
-                  (dialog === "report"
+                  (dialog.type === "report"
                     ? !reportReason.trim()
                     : !reviewReason.trim() ||
                       !current ||
@@ -272,7 +277,7 @@ export function GameConcerns({
               >
                 {working
                   ? "Saving…"
-                  : dialog === "report"
+                  : dialog.type === "report"
                     ? "Submit concern"
                     : "Save review decision"}
               </button>

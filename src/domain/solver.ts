@@ -1,11 +1,5 @@
-import {
-  BOARD_SIZE,
-  countUnplayed,
-  isBoard,
-  isLetter,
-  type TileSupply,
-} from "./board";
-import { scoreMove } from "./scoring";
+import { BOARD_SIZE, isLetter, type TileSupply } from "./board";
+import { prepareMoveScorer } from "./scoring";
 import type { Board, Letter, Lexicon, Placement, ScoredWord } from "./types";
 
 export interface ScoredMove {
@@ -139,7 +133,7 @@ export function verifyMoveExists(
 }
 
 function search(
-  board: Board,
+  source: Board,
   rack: readonly string[],
   lexicon: EnumerableLexicon,
   options: SearchOptions,
@@ -149,14 +143,6 @@ function search(
     return invalid("Search options must be an object.");
   if (options.onMove !== undefined && typeof options.onMove !== "function")
     return invalid("The move observer must be a function.");
-  if (!isBoard(board))
-    return invalid("Expected a 15 by 15 board of valid tiles or null.");
-  let unplayed: Record<string, number>;
-  try {
-    unplayed = countUnplayed(board, options.tileSupply);
-  } catch {
-    return invalid("The board exceeds the physical tile distribution.");
-  }
   if (
     !Array.isArray(rack) ||
     rack.length > 7 ||
@@ -166,6 +152,20 @@ function search(
       "A rack must contain up to seven uppercase letters or ? for a physical blank.",
     );
   }
+  const rackSize = rack.length;
+  const scorer = prepareMoveScorer(
+    source,
+    lexicon,
+    rackSize,
+    options.tileSupply,
+  );
+  if (!scorer.ok)
+    return invalid(
+      scorer.error.code === "INVALID_BOARD"
+        ? "Expected a 15 by 15 board of valid tiles or null."
+        : "The board exceeds the physical tile distribution.",
+    );
+  const { board, opening, score, unplayed } = scorer;
   const counts = new Map<string, number>();
   for (const tile of rack) {
     counts.set(tile, (counts.get(tile) ?? 0) + 1);
@@ -211,7 +211,7 @@ function search(
     return unavailable("The word reference has no words.");
   if (lexicon.words.length > 500_000)
     return invalid("The word reference exceeds the supported asset size.");
-  if (maxNodes === 0 && rack.length > 0)
+  if (maxNodes === 0 && rackSize > 0)
     return {
       status: "incomplete",
       reason: "node-budget",
@@ -270,7 +270,6 @@ function search(
   }
   const { root, words } = prepared;
 
-  const opening = board.every((row) => row.every((tile) => tile === null));
   // Admissible lower bounds: how many further new tiles are needed to reach the
   // opening centre, an existing main-word tile, or an adjacent-board anchor.
   // This avoids spending the node budget on starts that cannot ever connect.
@@ -362,13 +361,7 @@ function search(
   function collect(): void {
     const key = placementKey(placements);
     if (seen.has(key)) return;
-    const result = scoreMove(
-      board,
-      placements,
-      lexicon,
-      rack.length,
-      options.tileSupply,
-    );
+    const result = score(placements);
     if (!result.ok) {
       if (
         result.error.code === "DICTIONARY_UNAVAILABLE" ||
@@ -414,7 +407,7 @@ function search(
     if (
       !(opening ? coversCentre : connected) &&
       (!inside(row, col) ||
-        connectionCosts[dr][row][col] > rack.length - placements.length)
+        connectionCosts[dr][row][col] > rackSize - placements.length)
     )
       return;
     if (!mayVisit()) return;
@@ -443,7 +436,7 @@ function search(
         );
       return;
     }
-    if (placements.length === rack.length) return;
+    if (placements.length === rackSize) return;
     const touches = !opening && anchors[row][col];
     for (const [letter, child] of current.children) {
       // An unavailable physical letter cannot extend this branch. Avoid cross
@@ -477,7 +470,7 @@ function search(
     }
   }
 
-  if (rack.length > 0 && words.size > 0) {
+  if (rackSize > 0 && words.size > 0) {
     for (const [dr, dc] of [
       [0, 1],
       [1, 0],

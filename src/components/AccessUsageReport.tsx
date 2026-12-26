@@ -1,4 +1,5 @@
 "use client";
+import { countLabel } from "../lib/score-labels";
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { familyRequest, FamilyRequestError } from "../lib/shared-store";
@@ -374,7 +375,14 @@ export function AccessUsageReport({
             >
               {exporting ? "Preparing CSV…" : "Export filtered CSV"}
             </button>
-            <span>{report.rows.length} timeline entries loaded</span>
+            <span>
+              {countLabel(
+                report.rows.length,
+                "timeline entry",
+                "timeline entries",
+              )}{" "}
+              loaded
+            </span>
           </div>
           {report.rows.length === 0 ? (
             <p role="status">No activity matches these filters.</p>

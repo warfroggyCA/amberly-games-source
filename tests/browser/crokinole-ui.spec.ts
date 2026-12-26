@@ -159,6 +159,10 @@ for (const [count, format] of [
         await page
           .getByRole("button", { name: "Save round", exact: true })
           .click();
+        await page
+          .getByRole("dialog", { name: "No score for Round 2?" })
+          .getByRole("button", { name: "No Score", exact: true })
+          .click();
       } else {
         await page
           .getByRole("button", { name: "No Score", exact: true })
@@ -255,6 +259,16 @@ for (const scoringMode of [
     await page
       .getByRole("button", { name: "Add Round 1", exact: true })
       .click();
+    await page.getByRole("button", { name: "Save round", exact: true }).click();
+    const zero = page.getByRole("dialog", { name: "No score for Round 1?" });
+    await expect(zero).toContainText(
+      scoringMode === "nca_match_points"
+        ? "one match point to each side"
+        : "Match scores stay unchanged",
+    );
+    await expect(zero).not.toContainText("discards your unfinished entry");
+    expect(fixture.game().rounds).toHaveLength(0);
+    await zero.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByLabel("Doug round total", { exact: true }).fill("20");
     await page.getByRole("button", { name: "Save round", exact: true }).click();
     await expect(
@@ -761,10 +775,12 @@ test("superadmin removes a regular Crokinole game without becoming scorer", asyn
     .click();
   const dialog = page.getByRole("dialog", { name: "End and remove game?" });
   await expect(
-    dialog.getByRole("button", { name: "Confirm", exact: true }),
+    dialog.getByRole("button", { name: "End and remove game", exact: true }),
   ).toBeDisabled();
   await dialog.getByLabel("Reason", { exact: true }).fill("Abandoned game");
-  await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+  await dialog
+    .getByRole("button", { name: "End and remove game", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/family$/);
   expect(fixture.shared.games).toHaveLength(0);
 });
@@ -795,4 +811,56 @@ test("Home PLAY tiles repeat, pause and respect reduced motion", async ({
     path: testInfo.outputPath("home-play.png"),
     fullPage: true,
   });
+});
+
+test("a scorer change invalidates an open zero-round confirmation even after scoring returns", async ({
+  page,
+}) => {
+  const fixture = await installFixture(page);
+  await page.goto("/family/crokinole/new");
+  await page.getByRole("button", { name: "Start game", exact: true }).click();
+  const noScore = page.getByRole("button", { name: "No Score", exact: true });
+  await noScore.click();
+  const dialog = page.getByRole("dialog", { name: "No score for Round 1?" });
+  await expect(dialog).toBeVisible();
+  fixture.shared.access[fixture.game().definition.id].generation += 2;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(dialog.getByRole("alert")).toContainText("Review the latest");
+  await expect(
+    dialog.getByRole("button", { name: "No Score", exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(fixture.game().rounds).toHaveLength(0);
+  await noScore.click();
+  await dialog.getByRole("button", { name: "No Score", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Add Round 2", exact: true }),
+  ).toBeVisible();
+  expect(fixture.game().rounds).toHaveLength(1);
+});
+
+test("a scorer handoff blocks a removal reviewed before the handoff", async ({
+  page,
+}) => {
+  const fixture = await installFixture(page);
+  await page.goto("/family/crokinole/new");
+  await page.getByRole("button", { name: "Start game", exact: true }).click();
+  await page.getByText("Game administration", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "End and remove game", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "End and remove game?" });
+  await dialog.getByLabel("Reason", { exact: true }).fill("Duplicate");
+  fixture.shared.access[fixture.game().definition.id].generation += 2;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(dialog.getByRole("alert")).toContainText("Review the latest");
+  await expect(
+    dialog.getByRole("button", { name: "End and remove game", exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(fixture.shared.games).toHaveLength(1);
 });

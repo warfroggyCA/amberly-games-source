@@ -1,3 +1,4 @@
+import { countLabel, pointsLabel } from "./score-labels";
 import type { GameEvent, GameState } from "../domain/game";
 
 export function replayStepLabel(game: GameState, event?: GameEvent): string {
@@ -14,9 +15,9 @@ export function replayStepLabel(game: GameState, event?: GameEvent): string {
         (event.command.type === "exchange" ? event.command.count : null);
       return count === null
         ? `${name} exchanged tiles · count not recorded`
-        : `${name} exchanged ${count} tiles`;
+        : `${name} exchanged ${countLabel(count, "tile")}`;
     }
-    return `${name} played ${turn.words.map((word) => word.word).join(" and ")} · ${turn.score} points`;
+    return `${name} played ${turn.words.map((word) => word.word).join(" and ")} · ${pointsLabel(turn.score)}`;
   }
   switch (event.command.type) {
     case "undo":
@@ -40,7 +41,7 @@ export function replayStepLabel(game: GameState, event?: GameEvent): string {
     case "verify-words":
       return "Word verification recorded";
     case "finalize":
-      return "Final result · recorded ending adjustments applied";
+      return "Final scores after adjustments";
     default:
       return "Recorded action";
   }

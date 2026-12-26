@@ -549,6 +549,10 @@
   border: 1px solid var(--line);
   padding: 12px;
 }
+.crokinole-notice .button {
+  display: block;
+  margin-top: 8px;
+}
 .crokinole-entry-footer {
   border-top: 1px solid var(--line);
   padding-top: 14px;
@@ -590,6 +594,34 @@
   }
   .crokinole-entry-dialog .crokinole-score-panel {
     padding: 10px 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+  }
+  .crokinole-entry-dialog .crokinole-stepper {
+    grid-column: 1 / -1;
+    margin: 4px 0;
+  }
+  .crokinole-entry-dialog .round-projection {
+    max-width: 44vw;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+  .round-projection strong {
+    color: var(--forest);
+  }
+  .crokinole-entry-dialog .crokinole-score-inputs {
+    gap: 4px;
+  }
+  .crokinole-entry-dialog .crokinole-stepper input {
+    min-height: 44px;
+  }
+  .crokinole-entry-dialog .crokinole-preview {
+    font-variant-numeric: tabular-nums;
+  }
+  .crokinole-entry-dialog .crokinole-preview p {
+    gap: 1rem;
   }
   .crokinole-entry-dialog .crokinole-score-panel p {
     margin: 4px 0;

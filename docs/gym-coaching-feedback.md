@@ -27,3 +27,11 @@ Back to my move exits comparison and restores the untouched draft. Preview actio
 Strategy comparisons no longer have a wall-clock deadline, either in the main coach or All moves. They still finish after the planned comparison work, and retain search-size safeguards. Other operations retain their existing limits.
 
 Answer now becomes available after discovery completes and at least two fresh paired comparisons have finished. Only complete pairs contribute to that result. Accepting it terminates the worker, rejects later messages, and labels the result Quick comparison; saved strategy events retain that optional label without changing older records. Cancel preserves the player's draft. All moves can start another comparison after either cancellation or an early answer.
+
+## Repeating the score calculation
+
+Each move search prepares one immutable copy of the starting board and its remaining physical tile counts. The traversal and scorer use the same position. A placement copies the rows it touches and spends tiles from its own counts. Rejected moves, blanks and later alternatives cannot change the next comparison. Nothing about a rack, board or result is kept for another search.
+
+The [scorer](../src/domain/scoring.ts) still checks placement geometry, premiums, supply and every formed word against the selected reference. Official moves use a new position. The [solver](../src/domain/solver.ts) keeps the same traversal order, cancellation, node limits and completeness checks. An unfinished search cannot certify a best move or prove there are no moves.
+
+Run the [scoring fixtures](../tests/scoring.test.ts), [independent move oracle](../tests/solver.test.ts) and [full reference tests](../tests/solver-full-lexicon.test.ts) together. Check the number and content of placements as well as the highest score. The opt-in Node coaching workload uses a time budget. An unavailable row is a recorded outcome even if the test runner exits successfully. Time the actual browser worker separately with the same puzzle and action, including early and final results, progress, Cancel and the return to the original tiles.

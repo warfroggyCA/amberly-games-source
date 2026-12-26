@@ -1,7 +1,13 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { GameState } from "../domain/game";
-import { formatDuration, turnTiming, type TimedGame } from "../lib/turn-timing";
+import {
+  formatDuration,
+  timingAt,
+  timingSnapshot,
+  turnTiming,
+  type TimedGame,
+} from "../lib/turn-timing";
 
 const TIMING_UNAVAILABLE =
   "Timing unavailable: recorded timestamps are incomplete or inconsistent.";
@@ -11,15 +17,60 @@ function timingUnavailable(timing: ReturnType<typeof turnTiming>) {
     : TIMING_UNAVAILABLE;
 }
 
-function useTiming(game: TimedGame) {
-  const [now, setNow] = useState(0);
-  useEffect(() => {
-    const tick = () => setNow(Date.now());
-    const timer = setInterval(tick, 1000);
+// Only visible, running clocks need a pulse. Always catch up from the
+// recorded timestamps after sleep, without replaying a journal on every tick.
+const listeners = new Set<() => void>();
+let pulse: number | undefined;
+let timestamp = 0;
+function tick() {
+  timestamp = Date.now();
+  listeners.forEach((refresh) => refresh());
+}
+function refreshPulse() {
+  window.clearInterval(pulse);
+  if (listeners.size && !document.hidden) {
     tick();
-    return () => clearInterval(timer);
-  }, []);
-  return turnTiming(game, now);
+    pulse = window.setInterval(tick, 1000);
+  }
+}
+function subscribe(refresh: () => void) {
+  listeners.add(refresh);
+  if (listeners.size === 1) {
+    document.addEventListener("visibilitychange", refreshPulse);
+    window.addEventListener("pageshow", refreshPulse);
+    refreshPulse();
+  }
+  return () => {
+    listeners.delete(refresh);
+    if (!listeners.size) {
+      document.removeEventListener("visibilitychange", refreshPulse);
+      window.removeEventListener("pageshow", refreshPulse);
+      window.clearInterval(pulse);
+    }
+  };
+}
+const idle = () => () => {};
+const zero = () => 0;
+const currentTime = () => timestamp;
+function useTiming(
+  { events, timingEvents, status }: TimedGame & Pick<GameState, "status">,
+  active = true,
+) {
+  const snapshot = useMemo(
+    () => timingSnapshot({ events, timingEvents }),
+    [events, timingEvents],
+  );
+  const running =
+    active &&
+    status === "active" &&
+    snapshot.reliable &&
+    snapshot.anchor !== null;
+  const now = useSyncExternalStore(
+    running ? subscribe : idle,
+    running ? currentTime : zero,
+    zero,
+  );
+  return timingAt(snapshot, now);
 }
 
 export function GameClock({
@@ -40,7 +91,7 @@ export function GameClock({
     );
   }
   return timing.started ? (
-    <span className="game-clock" aria-label="Total game time">
+    <span className="game-clock" role="timer" aria-label="Total game time">
       {formatDuration(timing.totalMs)} · game time
       {game.status === "paused" ? " · Paused" : ""}
     </span>
@@ -53,8 +104,10 @@ export function TurnClock({
   game,
   disabled,
   onStart,
+  ready = false,
 }: {
   game: TimedGame & Pick<GameState, "status" | "turns">;
+  ready?: boolean;
   disabled?: boolean;
   onStart?: () => void;
 }) {
@@ -68,9 +121,15 @@ export function TurnClock({
     );
   }
   return timing.started ? (
-    <span className="turn-clock" aria-label="Current turn elapsed time">
+    <span
+      className="turn-clock"
+      role="timer"
+      aria-label="Current turn elapsed time"
+    >
       {formatDuration(timing.currentMs)}
-      {game.status === "paused" ? " · Paused" : " · this turn"}
+      <span className="clock-context">
+        {game.status === "paused" ? " · Paused" : " · this turn"}
+      </span>
     </span>
   ) : onStart ? (
     <button
@@ -80,6 +139,15 @@ export function TurnClock({
     >
       Start timing
     </button>
+  ) : ready ? (
+    // Keep the first turn's controls in place as Begin play resolves.
+    <span className="turn-clock">
+      <span aria-hidden="true">
+        {formatDuration(0)}
+        <span className="clock-context"> · this turn</span>
+      </span>
+      <span className="sr-only">Timer not started</span>
+    </span>
   ) : (
     <span className="turn-clock">Timer not started</span>
   );
@@ -162,14 +230,7 @@ export function PlayerElapsedTime({
   game: TimedGame & Pick<GameState, "turns" | "currentPlayerId" | "status">;
   playerId: string;
 }) {
-  const [now, setNow] = useState(0);
-  useEffect(() => {
-    const tick = () => setNow(Date.now());
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const timing = turnTiming(game, now);
+  const timing = useTiming(game, game.currentPlayerId === playerId);
   if (!timing.started) return null;
   if (!timing.reliable) {
     return (
@@ -186,7 +247,11 @@ export function PlayerElapsedTime({
       ? timing.currentMs
       : 0);
   return (
-    <small className="player-elapsed" aria-label="Player accrued time">
+    <small
+      className="player-elapsed"
+      role="timer"
+      aria-label="Player accrued time"
+    >
       {formatDuration(total)} total
     </small>
   );

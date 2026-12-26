@@ -1152,7 +1152,7 @@ function* gameCommandSteps(
   if (game.status === "finalized")
     return fail(
       "GAME_FINALIZED",
-      "The result is final. A historical amendment is required for corrections.",
+      "This result is locked. In a shared game, use Report a concern to flag a scoring mistake.",
     );
   if (
     game.revision >= MAX_GAME_EVENTS ||

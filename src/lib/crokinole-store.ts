@@ -43,6 +43,7 @@ export type CrokinoleSnapshot = {
   pending: boolean;
   error: string | null;
   storageError: boolean;
+  draftWrites: number;
   recoveryNeeded: boolean;
   accessLost: boolean;
   displaced: boolean;
@@ -60,6 +61,7 @@ const initial = (): CrokinoleSnapshot => ({
   pending: false,
   error: null,
   storageError: false,
+  draftWrites: 0,
   recoveryNeeded: false,
   accessLost: false,
   displaced: false,
@@ -91,6 +93,21 @@ const canonical = (value: unknown): string =>
 const sameEntry = (a: CrokinoleEntry, b: CrokinoleEntry) =>
   a.editingRoundId === b.editingRoundId &&
   canonical(a.values) === canonical(b.values);
+// A background acknowledgement may advance serverRevision without changing
+// what a scorer reviewed. Compare the entry itself, including a correction's target.
+export function crokinoleReviewKey(
+  game: CrokinoleGame | null | undefined,
+  generation: number | undefined,
+  draft: CrokinoleEntry | null | undefined,
+) {
+  return canonical([
+    game?.definition.id ?? null,
+    game?.revision ?? null,
+    generation ?? null,
+    draft?.editingRoundId ?? null,
+    draft?.values ?? {},
+  ]);
+}
 export function isCrokinoleEntry(v: unknown): v is CrokinoleEntry {
   return (
     object(v) &&
@@ -498,15 +515,59 @@ export function createCrokinoleStore(
       ...state.games.filter((g) => g.definition.id !== game.definition.id),
     ];
   }
+  // Cold start can interrupt a background save after it was checkpointed.
+  // Only the original scorer reopening that exact, unchanged entry may retry
+  // it automatically. Commands and mismatches always need explicit review.
+  function mayResumeDraft(gameId: string, incoming: CrokinoleSharedState) {
+    const op = workspace.pending?.operation;
+    if (
+      op?.type !== "save-draft" ||
+      op.gameId !== gameId ||
+      !incoming.creationEnabled
+    )
+      return false;
+    const local = workspace.drafts[gameId];
+    const access = incoming.access[gameId];
+    const game = incoming.games.find((g) => g.definition.id === gameId);
+    const remote = incoming.draft;
+    return (
+      access?.canScore &&
+      access.scorerUserId === userId &&
+      access.generation === op.generation &&
+      game?.definition.familyId === familyId &&
+      game.revision === op.expectedRevision &&
+      !!local &&
+      local.generation === op.generation &&
+      local.baseRevision === op.expectedRevision &&
+      isCrokinoleEntry(op) &&
+      revision(op.expectedDraftRevision) &&
+      (op.editingRoundId === null ||
+        game.rounds.some((r) => r.id === op.editingRoundId)) &&
+      Object.keys(op.values).every((id) =>
+        game.definition.participants.some((p) => p.id === id),
+      ) &&
+      sameEntry(local, op) &&
+      (!remote ||
+        (remote.generation === op.generation &&
+          remote.baseRevision === op.expectedRevision)) &&
+      ((local.dirty &&
+        local.serverRevision === op.expectedDraftRevision &&
+        (remote?.revision ?? 0) === op.expectedDraftRevision) ||
+        (!!remote &&
+          remote.revision > op.expectedDraftRevision &&
+          sameEntry(remote, op)))
+    );
+  }
   async function refresh(
     gameId?: string,
     cursor?: string,
     preserveLoadedHistory = false,
+    openingView = false,
   ) {
     if (
       working ||
       network ||
-      workspace.pending ||
+      (workspace.pending && !openingView) ||
       closed ||
       state.displaced ||
       revoked
@@ -514,6 +575,7 @@ export function createCrokinoleStore(
       return;
     network = true;
     let finishRefresh!: () => void;
+    let resumeDraft = false;
     refreshDone = new Promise<void>((resolve) => {
       finishRefresh = resolve;
     });
@@ -601,6 +663,9 @@ export function createCrokinoleStore(
               dirty: false,
             };
             delete conflicts[gameId];
+            // A reconciled clean entry is safe to use again after a handoff.
+            // Never resume a rejected dirty entry without review.
+            pausedSync.delete(gameId);
           }
         }
         // New ownership cannot submit a previous scorer's private draft.
@@ -609,10 +674,19 @@ export function createCrokinoleStore(
           delete conflicts[gameId];
         }
       }
+      const eligible = !!(
+        openingView &&
+        gameId &&
+        !conflicts[gameId] &&
+        mayResumeDraft(gameId, incoming)
+      );
       const next = { ...workspace, drafts };
       workspace = next;
       await checkpoint(next);
+      resumeDraft =
+        eligible && workspace === next && !closed && !state.displaced;
       publish({
+        busy: resumeDraft,
         status: "ready",
         games: [...games.values()],
         access:
@@ -672,6 +746,16 @@ export function createCrokinoleStore(
       refreshDone = null;
       finishRefresh();
     }
+    // Release the read lock first. The ordinary retry path verifies tab
+    // ownership again and reuses the durable request ID and exact payload.
+    if (resumeDraft) {
+      try {
+        await retry(gameId);
+      } catch (e) {
+        // A second interruption keeps the saved action for manual retry.
+        publish({ error: text(e) });
+      }
+    }
   }
   function schedule(gameId: string) {
     clearTimeout(timer);
@@ -706,13 +790,15 @@ export function createCrokinoleStore(
         },
       },
     };
-    publish({ drafts: workspace.drafts });
+    publish({ drafts: workspace.drafts, draftWrites: state.draftWrites + 1 });
     void checkpoint(workspace)
       .then(() => {
-        publish({ storageError: false });
+        const recovered = state.storageError;
+        publish({ storageError: false, ...(recovered ? { error: null } : {}) });
         schedule(gameId);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => publish({ draftWrites: state.draftWrites - 1 }));
   }
   async function applyResult(
     result: CrokinoleMutationResult,
@@ -917,9 +1003,15 @@ export function createCrokinoleStore(
     }
   }
   async function syncDraft(gameId: string) {
+    // A debounce can expire while a refresh is reading the game. Use the
+    // reconciled entry and scoring rights after that read.
+    if (refreshDone) await refreshDone;
     if (
       working ||
       network ||
+      closed ||
+      !state.access[gameId]?.canScore ||
+      !state.creationEnabled ||
       workspace.pending ||
       state.conflicts[gameId] ||
       state.displaced ||
@@ -939,10 +1031,30 @@ export function createCrokinoleStore(
       editingRoundId: d.editingRoundId,
     });
   }
+  function reviewedEntry(gameId: string) {
+    return crokinoleReviewKey(
+      state.games.find((g) => g.definition.id === gameId),
+      state.access[gameId]?.generation,
+      state.drafts[gameId],
+    );
+  }
   async function command(
     gameId: string,
     command: Extract<CrokinoleOperation, { type: "command" }>["command"],
+    reviewed = reviewedEntry(gameId),
   ) {
+    function checkReview() {
+      const game = state.games.find((g) => g.definition.id === gameId);
+      if (
+        !state.creationEnabled ||
+        !state.access[gameId]?.canScore ||
+        game?.revision !== command.expectedRevision ||
+        reviewedEntry(gameId) !== reviewed
+      )
+        throw new Error(
+          "The scores, scorer or entry changed. Review the latest entry before saving.",
+        );
+    }
     clearTimeout(timer);
     if (draftDone) await draftDone;
     if (refreshDone) await refreshDone;
@@ -953,14 +1065,13 @@ export function createCrokinoleStore(
       );
     if (state.conflicts[gameId])
       throw new Error("Choose which draft to keep before saving.");
+    checkReview();
     await syncDraft(gameId);
+    if (refreshDone) await refreshDone;
+    checkReview();
     if (state.conflicts[gameId] || pausedSync.has(gameId))
       throw new Error("Review the latest entry before saving.");
     const access = state.access[gameId];
-    if (!access?.canScore)
-      throw new Error(
-        "Only this game's designated scorer can change its scores.",
-      );
     await mutate({
       type: "command",
       gameId,
@@ -975,7 +1086,18 @@ export function createCrokinoleStore(
   async function resolveConflict(gameId: string, choice: "local" | "shared") {
     const remote = state.conflicts[gameId];
     const local = workspace.drafts[gameId];
-    if (!remote || !local || revoked || working || network) return;
+    // A choice cannot supersede an unresolved request on the device.
+    if (
+      !remote ||
+      !local ||
+      workspace.pending ||
+      revoked ||
+      working ||
+      network ||
+      closed ||
+      state.displaced
+    )
+      return;
     working = true;
     publish({ busy: true });
     try {
@@ -1111,6 +1233,29 @@ export function createCrokinoleStore(
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  async function retry(gameId?: string) {
+    if (refreshDone) await refreshDone;
+    if (working || network || revoked || closed || state.displaced) return;
+    working = true;
+    publish({ busy: true });
+    try {
+      await checkpoint(workspace);
+      publish({ storageError: false, error: null });
+      await sendPending();
+      // A failed checkpoint can precede the debounce, leaving only a
+      // retained local entry. Never initiate a scoring command on retry.
+      if (gameId && workspace.drafts[gameId]?.dirty && !pausedSync.has(gameId))
+        schedule(gameId);
+    } finally {
+      working = false;
+      publish({ busy: false });
+      if (refreshAfterFailure) {
+        const { gameId } = refreshAfterFailure;
+        refreshAfterFailure = null;
+        await refresh(gameId);
+      }
+    }
+  }
   return {
     subscribe: (fn: () => void) => {
       listeners.add(fn);
@@ -1120,7 +1265,8 @@ export function createCrokinoleStore(
     },
     getSnapshot: () => state,
     getServerSnapshot: () => serverState,
-    load: refresh,
+    load: (gameId?: string, cursor?: string) =>
+      refresh(gameId, cursor, false, true),
     refresh,
     setDraft,
     command,
@@ -1136,24 +1282,7 @@ export function createCrokinoleStore(
           "Your latest entry has not been saved on this device. Retry before leaving.",
         );
     },
-    async retry() {
-      if (working || network || revoked || closed || state.displaced) return;
-      working = true;
-      publish({ busy: true });
-      try {
-        await checkpoint(workspace);
-        publish({ storageError: false });
-        await sendPending();
-      } finally {
-        working = false;
-        publish({ busy: false });
-        if (refreshAfterFailure) {
-          const { gameId } = refreshAfterFailure;
-          refreshAfterFailure = null;
-          await refresh(gameId);
-        }
-      }
-    },
+    retry,
     close() {
       refreshCache.clear();
       closed = true;

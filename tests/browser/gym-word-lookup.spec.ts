@@ -111,8 +111,15 @@ test("official lookup preserves tiles, recovers publisher failure, refreshes sco
       }
     };
   }, seed);
-  let unavailable = true;
+  let unavailable = true,
+    reserveBusy = false,
+    busyCalls = 0;
   await page.route("**/api/official-word?*", (route) => {
+    expect(route.request().headers()["x-scrabble-user"]).toBeUndefined();
+    if (reserveBusy) {
+      busyCalls++;
+      return route.fulfill({ status: 429, json: { error: "Busy" } });
+    }
     if (unavailable)
       return route.fulfill({ status: 503, json: { error: "Unavailable" } });
     const word = new URL(route.request().url()).searchParams.get("word")!;
@@ -143,6 +150,17 @@ test("official lookup preserves tiles, recovers publisher failure, refreshes sco
   await page.getByRole("button", { name: "Check Merriam-Webster" }).click();
   await expect(page.locator(".official-results")).toContainText("unavailable");
   unavailable = false;
+  reserveBusy = true;
+  await page.getByLabel("Word or words").fill("CAT, HAT, MAT");
+  await page.getByRole("button", { name: "Check Merriam-Webster" }).click();
+  await expect(page.locator(".official-results")).toContainText(
+    "Try again in a minute",
+  );
+  await expect(page.getByText(/Still to check.*HAT, MAT/)).toBeVisible();
+  await expect(page.getByLabel("Word or words")).toHaveValue("CAT, HAT, MAT");
+  expect(busyCalls).toBe(1);
+  reserveBusy = false;
+  await page.getByLabel("Word or words").fill(move.words.join(", "));
   await page.getByRole("button", { name: "Check Merriam-Webster" }).click();
   await expect(page.locator(".official-results")).toContainText(
     "Verified and saved",
@@ -157,6 +175,9 @@ test("official lookup preserves tiles, recovers publisher failure, refreshes sco
   ).toBeDisabled();
   await page
     .getByRole("button", { name: "Next random puzzle", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Replace puzzle", exact: true })
     .click();
   await expect(
     page.getByText("Test generation interruption", { exact: true }),
@@ -185,6 +206,9 @@ test("official lookup preserves tiles, recovers publisher failure, refreshes sco
   await page
     .getByRole("button", { name: "Start new practice", exact: true })
     .click();
+  await page
+    .getByRole("button", { name: "Replace puzzle", exact: true })
+    .click();
   await square.click();
   await page.locator(`[data-gym-rack] [data-rack-id="${move.id}"]`).click();
   await expect(page.locator(".gym-move-badge")).toHaveClass(/is-valid/);
@@ -202,6 +226,8 @@ test("family lookup distinguishes a confirmed word from a failed save and record
     sourceUrl: "https://scrabble.merriam.com/finder/zztest",
     verifiedAt: "2026-09-25T00:00:00.000Z",
   };
+  let checks = 0,
+    saves = 0;
   let saved = false,
     fail = true;
   await page.route("**/api/family/words", (route) => {
@@ -209,6 +235,7 @@ test("family lookup distinguishes a confirmed word from a failed save and record
       family.member.userId,
     );
     if (route.request().method() === "POST") {
+      saves++;
       expect(route.request().postDataJSON()).toEqual(["ZZTEST"]);
       if (fail)
         return route.fulfill({
@@ -243,9 +270,13 @@ test("family lookup distinguishes a confirmed word from a failed save and record
       },
     });
   });
-  await page.route("**/api/official-word?*", (route) =>
-    route.fulfill({ json: { ...evidence, playable: true } }),
-  );
+  await page.route("**/api/official-word?*", (route) => {
+    checks++;
+    expect(route.request().headers()["x-scrabble-user"]).toBe(
+      family.member.userId,
+    );
+    return route.fulfill({ json: { ...evidence, playable: true } });
+  });
   await page.goto("/gym-lab?from=family");
   await page
     .getByRole("button", { name: "Start practice", exact: true })
@@ -275,13 +306,18 @@ test("family lookup distinguishes a confirmed word from a failed save and record
   );
   expect(saved).toBe(false);
   await expect(page.locator(".gym-board .is-draft")).toHaveCount(1);
+  await expect(page.locator(".official-results")).toContainText(
+    "Verified, but not saved",
+  );
   fail = false;
-  await page.getByRole("button", { name: "Check Merriam-Webster" }).click();
+  await page.getByRole("button", { name: "Retry saving", exact: true }).click();
   await expect(page.locator(".official-results")).toContainText(
     "Verified and saved",
   );
   await page.getByRole("button", { name: "Back to board" }).click();
   await expect(page.locator(".gym-board .is-draft")).toHaveCount(1);
+  expect(checks).toBe(1);
+  expect(saves).toBe(2);
   await page.getByRole("button", { name: "Word lookup", exact: true }).click();
   await expect
     .poll(() =>

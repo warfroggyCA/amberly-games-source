@@ -1,4 +1,6 @@
 "use client";
+import { countLabel, pointsLabel } from "../lib/score-labels";
+import { familyResultLabel } from "../lib/family-record-book";
 import { GameReplay } from "./GameReplay";
 import { HistoryParticipants } from "./HistoryParticipants";
 import { historyLabel, type HistoryProfile } from "../lib/history-participants";
@@ -61,7 +63,7 @@ import { PlayerSetup } from "./PlayerSetup";
 import { TileRackInput } from "./TileRackInput";
 import { TileBagButton } from "./TileBagButton";
 import { ExtraTiles } from "./ExtraTiles";
-import { WinnerBanner } from "./WinnerBanner";
+import { WinnerBanner, WinnerDetails } from "./WinnerBanner";
 import { WordReference } from "./WordReference";
 import { PlayedWordDetails } from "./PlayedWordDetails";
 import { OfficialWordSearch } from "./OfficialWordSearch";
@@ -77,7 +79,11 @@ import type { Placement } from "../domain/types";
 import type { GameAccess } from "../lib/shared-contract";
 import "./scorer-refinements.css";
 import "./amberly.css";
+import { PlayTiles } from "./PlayTiles";
+import Link from "next/link";
 import "./game-screen.css";
+import "./compact-table.css";
+import "./final-results.css";
 import { GameScorePanel } from "./GameScorePanel";
 import { useGameSounds } from "./useGameSounds";
 import { TurnCoaching } from "./TurnCoaching";
@@ -88,12 +94,30 @@ import { PlayerAvatar } from "./PlayerAvatar";
 import { TabletopIcon } from "./TabletopIcon";
 import { CountCheck, CountCorrectionHistory } from "./CountCheck";
 import { DraftConflictNotice } from "./DraftConflictNotice";
+import { useScoringDraft } from "./useScoringDraft";
+import { scrabbleSaveStatus } from "../lib/save-status";
 
 type View = "Home" | "Play" | "Records" | "History" | "Players";
 type CorrectionBasis = {
   revision: number;
   generation?: number;
   scorerUserId?: string;
+};
+type TableReview = {
+  game: GameState;
+  basis: CorrectionBasis;
+} & (
+  | { type: "counts"; origin: "bag" | "end" | "assist" }
+  | { type: "end" | "assist" | "recover-clock" }
+  | { type: "suggestions"; moves: ScoredMove[] }
+  | { type: "extra-tiles"; placements: Placement[] }
+);
+type TurnAction = CorrectionBasis & {
+  type: "pass" | "exchange" | "undo";
+  gameId: string;
+  playerId: string;
+  playerName: string;
+  turnNumber: number;
 };
 type TurnReview = {
   gameId: string;
@@ -156,6 +180,8 @@ export function ScorerApp({
   } = store;
   const shared = store.mode === "shared";
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  // A retained action has one recovery notice at the workspace level.
+  const saveError = shared && state.unresolved ? null : state.error;
   const allowed = (key: MemberPermission) =>
     !shared || hasPermission(state.shared?.member, key);
   const canStart = allowed("startGames") && allowed("scoreGames");
@@ -172,14 +198,23 @@ export function ScorerApp({
   const [returnView, setReturnView] = useState<View | null>(null);
   const [replayGameId, setReplayGameId] = useState<string | null>(null);
   const resultReplayButton = useRef<HTMLButtonElement>(null);
-  const resultReplayScroll = useRef<number | null>(null);
+  const replayReturn = useRef<{ y: number; listId?: string } | null>(null);
+  function replayFromList(listId: string) {
+    replayReturn.current = { listId, y: window.scrollY };
+    setReplayGameId(listId);
+  }
   useEffect(() => {
-    if (replayGameId || resultReplayScroll.current === null) return;
-    const y = resultReplayScroll.current;
+    if (replayGameId || !replayReturn.current) return;
+    const { y, listId } = replayReturn.current;
     const frame = requestAnimationFrame(() => {
       window.scrollTo({ top: y, behavior: "instant" });
-      resultReplayButton.current?.focus({ preventScroll: true });
-      resultReplayScroll.current = null;
+      const trigger = listId
+        ? document.querySelector<HTMLButtonElement>(
+            `[data-replay-id="${CSS.escape(listId)}"]`,
+          )
+        : resultReplayButton.current;
+      trigger?.focus({ preventScroll: true });
+      replayReturn.current = null;
     });
     return () => cancelAnimationFrame(frame);
   }, [replayGameId]);
@@ -188,31 +223,21 @@ export function ScorerApp({
     | "game-menu"
     | "setup"
     | "rematch"
-    | "end"
-    | "assist"
-    | "exchange"
-    | "undo"
-    | "recover-clock"
+    | TableReview
+    | TurnAction
     | "examples"
-    | "suggestions"
-    | "counts"
-    | "extra-tiles"
     | null
   >(initialNewGame && canStart ? "setup" : null);
-  const [countOrigin, setCountOrigin] = useState<"bag" | "end" | "assist">(
-    "bag",
-  );
+  // Bind consent to the snapshot the scorer reviewed, even if the next
+  // refresh changes the board or hands the same account a new scoring turn.
+  const table =
+    modal && typeof modal === "object" && "basis" in modal ? modal : null;
   const [endingInputs, setEndingInputs] = useState<
     Record<string, Record<string, string>>
   >({});
   const [notice, setNotice] = useState<string | null>(null);
   const [viewerTools, setViewerTools] = useState<HTMLDivElement | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [extraTiles, setExtraTiles] = useState<{
-    gameId: string;
-    revision: number;
-    placements: Placement[];
-  } | null>(null);
   const [tab, setTab] = useState<"Rounds" | "Turns">("Rounds");
   const [cumulative, setCumulative] = useState(false);
   const [officialQuery, setOfficialQuery] = useState<string | null>(null);
@@ -225,19 +250,21 @@ export function ScorerApp({
   );
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [running, setRunning] = useState(false);
-  const runningRef = useRef(false);
-  const controller = useRef<AbortController | null>(null);
-  const [searchNote, setSearchNote] = useState("");
-  const [suggestions, setSuggestions] = useState<{
-    game: GameState;
-    moves: ScoredMove[];
+  const runningRef = useRef<AbortController | null>(null);
+  const [search, setSearch] = useState<{
+    mode: "review" | "next" | "all";
+    note: string;
   } | null>(null);
+  const running = search !== null;
+  const suggestions = table?.type === "suggestions" ? table : null;
   const game =
     state.data.games.find((g) => g.id === state.data.activeGameId) ?? null;
   const { control: soundControl, unlock: unlockSounds } = useGameSounds(
     view === "Play" && !replayGameId ? game : null,
-    state.status === "ready" && !state.error && !state.unresolved,
+    state.status === "ready" &&
+      !state.error &&
+      !state.refreshError &&
+      !state.unresolved,
     state.pending > 0,
     state.shared?.member.playerId ?? null,
   );
@@ -247,8 +274,8 @@ export function ScorerApp({
   useEffect(() => {
     void loadPreview().catch((e) => setError(errorText(e)));
     return () => {
-      runningRef.current = false;
-      controller.current?.abort();
+      runningRef.current?.abort();
+      runningRef.current = null;
     };
   }, [loadPreview]);
 
@@ -263,6 +290,12 @@ export function ScorerApp({
       return true;
     } catch (e) {
       const message = errorText(e);
+      // Interrupted commands are retained with their original request ID.
+      // Close their confirmation so a retry cannot reopen an obsolete form.
+      if (shared && store.getSnapshot().unresolved)
+        setModal((current) =>
+          current && typeof current === "object" ? null : current,
+        );
       // Shared save failures belong to the store, which also owns their retry.
       // A second local copy would survive a successful retry from FamilyApp.
       setError(
@@ -274,12 +307,24 @@ export function ScorerApp({
       setBusy(false);
     }
   }
+  function tableAt(target: GameState) {
+    const access = state.shared?.gameAccess[target.id];
+    return {
+      game: target,
+      basis: {
+        revision: target.revision,
+        generation: access?.generation,
+        scorerUserId: access?.scorerUserId,
+      },
+    };
+  }
   async function execute(
     action: Action,
     target: GameState = game!,
     correctionBasis?: CorrectionBasis,
   ): Promise<GameState | null> {
     if (!target) return null;
+    const basis = correctionBasis ?? tableAt(target).basis;
     if (shared && !store.canScore?.(target.id)) {
       setError(
         "Scoring is unavailable. Use the designated scorer's account, or resolve the pending save before continuing.",
@@ -291,21 +336,34 @@ export function ScorerApp({
       ...action,
       ...commandTiming(target, action.type),
       id: id(),
-      expectedRevision: correctionBasis?.revision ?? target.revision,
+      expectedRevision: basis.revision,
     } as GameCommand;
     const success = await mutate((data) => {
       const current = data.games.find((g) => g.id === target.id);
       if (!current)
         throw new Error("The game could not be found. Reload to recover.");
-      if (correctionBasis && shared) {
+      if (
+        correctionBasis &&
+        "gameId" in correctionBasis &&
+        (data.activeGameId !== target.id ||
+          data.drafts[target.id]?.placements.length)
+      )
+        throw new Error(
+          "The current entry changed. Check the board before continuing.",
+        );
+      if (data.activeGameId !== target.id)
+        throw new Error("A different game is open. Check the current turn.");
+      if (shared) {
         const access = getSnapshot().shared?.gameAccess[target.id];
         if (
           !store.canScore?.(target.id) ||
-          access?.generation !== correctionBasis.generation ||
-          access?.scorerUserId !== correctionBasis.scorerUserId
+          access?.generation !== basis.generation ||
+          access?.scorerUserId !== basis.scorerUserId
         )
           throw new Error(
-            "Scorer access changed while this correction was open. Your edit is retained. Load the latest play before saving.",
+            action.type === "edit-turn"
+              ? "Scorer access changed while this correction was open. Your edit is retained. Load the latest play before saving."
+              : "Scoring access changed. Check the current turn.",
           );
       }
       const result = applyCommand(
@@ -348,16 +406,20 @@ export function ScorerApp({
   function openEnding(target: GameState | null = game) {
     if (!target) return;
     setError(null);
-    if (target.assistance) setModal("end");
-    else {
-      setCountOrigin("end");
-      setModal("counts");
-    }
+    const snapshot = tableAt(target);
+    setModal(
+      target.assistance
+        ? { ...snapshot, type: "end" }
+        : { ...snapshot, type: "counts", origin: "end" },
+    );
   }
   function promptDetectedEnding(target: GameState | null) {
     if (target?.pendingEnd && !target.assistance) openEnding(target);
   }
   function goHome() {
+    leaveBoard(home);
+  }
+  function home() {
     if (onHome) {
       onHome();
       return;
@@ -471,102 +533,136 @@ export function ScorerApp({
       if (initialNewGame) onNavigate?.("/family/scrabble?view=play");
     }
   }
-  async function autoFinish(all: boolean) {
-    if (!game?.assistance || runningRef.current) return;
-    runningRef.current = true;
-    setRunning(true);
+  function pauseAutomation() {
+    runningRef.current?.abort();
+    runningRef.current = null;
+    setSearch(null);
+  }
+  // Each run owns its worker, pause and cleanup. A late completion must never
+  // stop a newer run or replace an intervening menu with an old result.
+  async function searchAssisted(mode: "review" | "next" | "all") {
+    if (
+      !game?.assistance ||
+      game.pendingEnd ||
+      !live ||
+      runningRef.current ||
+      busyRef.current
+    )
+      return;
+    const job = new AbortController();
+    runningRef.current = job;
+    const currentRun = () => runningRef.current === job && !job.signal.aborted;
     setError(null);
     try {
       let current = game;
-      let steps = 0;
-      while (
-        runningRef.current &&
-        current.status === "active" &&
-        !current.pendingEnd &&
-        steps < 128
-      ) {
-        controller.current = new AbortController();
-        setSearchNote(
-          `Finding ${nameOf(current, current.currentPlayerId)}’s highest-scoring move in this game’s word list…`,
-        );
-        const search = await searchMoves(
+      for (let steps = 0; steps < 128; steps++) {
+        if (
+          !currentRun() ||
+          !current.assistance ||
+          current.status !== "active" ||
+          current.pendingEnd
+        )
+          return;
+        const snapshot = tableAt(current);
+        setSearch({
+          mode,
+          note: `Finding moves for ${nameOf(current, current.currentPlayerId)}…`,
+        });
+        const result = await searchMoves(
           current.board,
-          current.assistance!.racks[current.currentPlayerId],
-          controller.current.signal,
+          current.assistance.racks[current.currentPlayerId],
+          job.signal,
           getTileSupply(current),
           current.lexicon,
           current.verifiedWords,
         );
-        if (!runningRef.current) break;
-        if (search.status !== "complete")
+        if (!currentRun()) return;
+        if (result.status !== "complete")
           throw new Error(
-            "The move search did not complete. No move or pass was recorded; you can try again.",
+            "The search did not finish. No move or pass was recorded for this turn. You can try again.",
           );
-        const best = search.moves[0];
+        if (mode === "review") {
+          setModal({ ...snapshot, type: "suggestions", moves: result.moves });
+          return;
+        }
+        const best = result.moves[0];
         const next = await execute(
           best
             ? { type: "play", placements: best.placements }
             : { type: "assisted-pass", solverVersion: SOLVER_VERSION },
           current,
+          snapshot.basis,
         );
-        if (!next) break;
+        if (!currentRun() || !next) return;
+        if (next.pendingEnd) {
+          openEnding(next);
+          return;
+        }
+        if (mode === "next") return;
+        const player = nameOf(current, current.currentPlayerId);
+        setSearch({
+          mode,
+          note: best
+            ? `${player} played ${best.words.map((w) => w.word).join(" + ")} for ${best.score}.`
+            : `${player} passed. No legal move found.`,
+        });
         current = next;
-        steps++;
-        setSearchNote(
-          best
-            ? `${nameOf(current, current.turns.at(-1)!.playerId)} played ${best.words.map((w) => w.word).join(" + ")} for ${best.score}.`
-            : "No legal placement in this game’s word list. Pass recorded.",
-        );
-        if (!all) break;
         await new Promise((resolve) => setTimeout(resolve, 350));
       }
-      if (current.pendingEnd && runningRef.current) setModal("end");
-      if (steps === 128)
+      if (currentRun())
         throw new Error(
           "Automatic play paused at its safety limit. The saved sequence can be reviewed.",
         );
     } catch (e) {
-      if (runningRef.current) setError(errorText(e));
+      if (currentRun()) setError(errorText(e));
     } finally {
-      runningRef.current = false;
-      setRunning(false);
-      controller.current = null;
+      if (runningRef.current === job) {
+        runningRef.current = null;
+        setSearch(null);
+      }
     }
   }
-  async function showSuggestions() {
-    if (!game?.assistance || runningRef.current) return;
-    runningRef.current = true;
-    setRunning(true);
-    setError(null);
-    controller.current = new AbortController();
-    try {
-      const search = await searchMoves(
-        game.board,
-        game.assistance.racks[game.currentPlayerId],
-        controller.current.signal,
-        getTileSupply(game),
-        game.lexicon,
-        game.verifiedWords,
-      );
-      if (!runningRef.current) return;
-      if (search.status !== "complete")
-        throw new Error(
-          "The search did not finish. No suggestions or pass were recorded.",
-        );
-      setSuggestions({ game, moves: search.moves });
-      setModal("suggestions");
-    } catch (e) {
-      if (runningRef.current) setError(errorText(e));
-    } finally {
-      runningRef.current = false;
-      setRunning(false);
-      controller.current = null;
-    }
+  async function playSuggestion(move?: ScoredMove) {
+    if (!suggestions || staleTable || busyRef.current) return;
+    const next = await execute(
+      move
+        ? { type: "play", placements: move.placements }
+        : { type: "assisted-pass", solverVersion: SOLVER_VERSION },
+      suggestions.game,
+      suggestions.basis,
+    );
+    if (!next) return;
+    if (next.pendingEnd) openEnding(next);
+    else setModal(null);
   }
-  const hasDraft = game
-    ? !!state.data.drafts[game.id]?.placements.length
-    : false;
   const readOnly = !!game && shared && !store.canScore?.(game.id);
+  const draftWrite = useScoringDraft(
+    store,
+    game,
+    liveContext?.generation,
+    !readOnly,
+  );
+  const hasDraft =
+    !!draftWrite.active ||
+    !!(game && state.data.drafts[game.id]?.placements.length);
+  const [leaveWithDraft, setLeaveWithDraft] = useState<{
+    go: () => void;
+  } | null>(null);
+  // Let a quick Home tap wait for the current device write. Never navigate
+  // automatically after a failed save or if typing continued while waiting.
+  function leaveBoard(go: () => void) {
+    if (!draftWrite.active) {
+      go();
+      return;
+    }
+    if (draftWrite.active.phase === "blocked") {
+      setLeaveWithDraft({ go });
+      return;
+    }
+    void draftWrite.settled().then((saved) => {
+      if (saved) go();
+    });
+  }
   function openTurn(turn: GameTurn) {
     if (!game) return;
     const access = state.shared?.gameAccess[game.id];
@@ -609,10 +705,13 @@ export function ScorerApp({
   const buddyScope = `${state.shared?.member.userId ?? "local"}:${game?.id}`;
   const buddyHeld =
     !!game?.definition.wordBuddy &&
+    !game.assistance &&
     (buddyHold === null || buddyHold.includes(buddyScope));
-  const Editor = game?.definition.wordBuddy
-    ? WordBuddyScorer
-    : AnimatedBoardEditor;
+  const Editor =
+    game?.definition.wordBuddy &&
+    (!game.assistance || game.status === "finalized")
+      ? WordBuddyScorer
+      : AnimatedBoardEditor;
   const livePreview = useLiveDraft(
     view === "Play" && shared && !replayGameId && !buddyHeld ? game : null,
     game ? state.data.drafts[game.id] : undefined,
@@ -620,6 +719,101 @@ export function ScorerApp({
     liveContext,
   );
   const live = game?.status === "active" && !readOnly;
+  useEffect(() => {
+    const stopWhenHidden = () => {
+      if (document.hidden) runningRef.current?.abort();
+    };
+    document.addEventListener("visibilitychange", stopWhenHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", stopWhenHidden);
+      runningRef.current?.abort();
+    };
+  }, [
+    view,
+    replayGameId,
+    game?.id,
+    correctionAccess?.generation,
+    correctionAccess?.scorerUserId,
+    live,
+  ]);
+  function openTurnAction(type: TurnAction["type"]) {
+    if (!game || busyRef.current || runningRef.current || readOnly || hasDraft)
+      return;
+    const undo = type === "undo";
+    const playerId = undo ? game.turns.at(-1)?.playerId : game.currentPlayerId;
+    if (!playerId) return;
+    setError(null);
+    setModal({
+      type,
+      gameId: game.id,
+      playerId,
+      playerName: nameOf(game, playerId),
+      turnNumber: game.turns.length + (undo ? 0 : 1),
+      revision: game.revision,
+      generation: correctionAccess?.generation,
+      scorerUserId: correctionAccess?.scorerUserId,
+    });
+  }
+  // Bind consent to the turn that opened the dialog, even across a remote refresh.
+  const turnAction =
+    modal && typeof modal === "object" && "turnNumber" in modal ? modal : null;
+  const staleTable =
+    !!table &&
+    (!game ||
+      table.game.id !== game.id ||
+      table.basis.revision !== game.revision ||
+      table.basis.generation !== correctionAccess?.generation ||
+      table.basis.scorerUserId !== correctionAccess?.scorerUserId ||
+      (readOnly && !busy));
+  const tableError = staleTable
+    ? "The game or scorer changed. Your entry is still here. Check the table again before saving."
+    : (error ?? state.error);
+  const endingKey = table
+    ? JSON.stringify([
+        table.game.id,
+        table.basis.revision,
+        table.basis.generation,
+      ])
+    : "";
+  const staleAction =
+    !!turnAction &&
+    (!game ||
+      game.id !== turnAction.gameId ||
+      game.revision !== turnAction.revision ||
+      (turnAction.type === "undo"
+        ? game.turns.at(-1)?.playerId
+        : game.currentPlayerId) !== turnAction.playerId ||
+      correctionAccess?.generation !== turnAction.generation ||
+      correctionAccess?.scorerUserId !== turnAction.scorerUserId ||
+      hasDraft ||
+      buddyHeld ||
+      (readOnly && !busy));
+  const actionError = staleAction
+    ? "The game or scoring access changed. Close this window and check the current turn."
+    : (error ?? state.error);
+  function closeTurnAction() {
+    if (!busyRef.current) setModal(null);
+  }
+  async function confirmTurnAction(value: string = "") {
+    if (
+      !game ||
+      !turnAction ||
+      staleAction ||
+      busyRef.current ||
+      runningRef.current
+    )
+      return;
+    const action: Action =
+      turnAction.type === "exchange"
+        ? { type: "exchange", count: Number(value) }
+        : turnAction.type === "undo"
+          ? { type: "undo", reason: value }
+          : { type: "pass" };
+    if (await execute(action, game, turnAction)) {
+      // A final pass can open the end-of-game counts dialog during execute().
+      setModal((current) => (current === turnAction ? null : current));
+    }
+  }
   const fitGame =
     view === "Play" &&
     !!game &&
@@ -653,53 +847,46 @@ export function ScorerApp({
     unlockSounds();
     void execute({ type: "start-clock" });
   }
-  const turnActions = game && !buddyHeld && (
+  const turnActions = game && game.status !== "finalized" && (
     <div className="turn-actions">
-      <TurnClock
-        game={game}
-        disabled={busy || running || readOnly}
-        onStart={freshGame || readOnly ? undefined : startClock}
-      />
-      {game.status !== "finalized" && (
+      {!buddyHeld && (
         <>
-          <button
-            className="tabletop-tool"
-            aria-label="Skip turn"
-            title="Skip turn"
-            disabled={
-              busy ||
-              running ||
-              hasDraft ||
-              !!game.pendingEnd ||
-              !!game.assistance ||
-              !live
-            }
-            onClick={() => void execute({ type: "pass" })}
-          >
-            <TabletopIcon name="pass" />
-            <span>Skip turn</span>
-          </button>
-          <button
-            className="tabletop-tool"
-            aria-label="Exchange tiles"
-            title="Exchange tiles"
-            disabled={
-              busy ||
-              running ||
-              hasDraft ||
-              !!game.pendingEnd ||
-              !!game.assistance ||
-              !live
-            }
-            onClick={() => setModal("exchange")}
-          >
-            <TabletopIcon name="exchange" />
-          </button>
+          <TurnClock
+            game={game}
+            disabled={busy || running || readOnly || !!draftWrite.active}
+            ready={freshGame && !readOnly}
+            onStart={freshGame || readOnly ? undefined : startClock}
+          />
+          {!game.assistance && !game.pendingEnd && (
+            <>
+              {" "}
+              <button
+                className="tabletop-tool"
+                aria-label="Skip turn"
+                title="Skip turn"
+                disabled={busy || running || hasDraft || !live}
+                onClick={() => openTurnAction("pass")}
+              >
+                <TabletopIcon name="pass" />
+                <span>Skip turn</span>
+              </button>
+              <button
+                className="tabletop-tool"
+                aria-label="Exchange tiles"
+                title="Exchange tiles"
+                disabled={busy || running || hasDraft || !live}
+                onClick={() => openTurnAction("exchange")}
+              >
+                <TabletopIcon name="exchange" />
+                <span>Exchange</span>
+              </button>
+            </>
+          )}{" "}
           <button
             className="tabletop-tool"
             aria-label={game.status === "paused" ? "Resume game" : "Pause game"}
             title={game.status === "paused" ? "Resume game" : "Pause game"}
-            disabled={busy || running || readOnly}
+            disabled={busy || running || readOnly || !!draftWrite.active}
             onClick={() =>
               void execute({
                 type: game.status === "paused" ? "resume" : "pause",
@@ -722,24 +909,32 @@ export function ScorerApp({
                 !game.turns.length ||
                 !!game.assistance
               }
-              onClick={() => setModal("undo")}
+              onClick={() => openTurnAction("undo")}
             >
               <TabletopIcon name="undo" />
             </button>
           )}
         </>
       )}
-      <span className="save-state" role="status">
-        {state.error
-          ? "Not saved — review the message above"
-          : state.pending
-            ? shared
-              ? "Saving to family history…"
-              : "Saving on this device…"
-            : shared
-              ? "Shared history saved · live entry is provisional"
-              : "Saved on this device"}
-      </span>
+      {fitGame && <TurnCoaching game={game} />}
+      {!buddyHeld && (
+        <div className="table-status">
+          {fitGame && (
+            <strong>
+              {game.definition.wordBuddy ? "Word Buddy" : "Classic"}
+            </strong>
+          )}
+          <span className="save-state" role="status">
+            {scrabbleSaveStatus(state, game.id, {
+              shared,
+              paused: game.status === "paused",
+              draft: hasDraft,
+              writing: draftWrite.active?.phase,
+              reconnecting: livePreview.connectionFailed,
+            })}
+          </span>
+        </div>
+      )}
     </div>
   );
   const gameActions = game && (
@@ -753,13 +948,12 @@ export function ScorerApp({
         tileSupply={game.tileSupply}
         finalized={game.status === "finalized"}
         assisted={!!game.assistance}
-        checkCountsDisabled={busy || running || readOnly}
+        checkCountsDisabled={busy || running || readOnly || !!draftWrite.active}
         onCheckCounts={
           game.status !== "finalized" && !game.assistance
             ? () => {
                 setError(null);
-                setCountOrigin("bag");
-                setModal("counts");
+                setModal({ ...tableAt(game), type: "counts", origin: "bag" });
               }
             : undefined
         }
@@ -783,7 +977,7 @@ export function ScorerApp({
           className="tabletop-tool tabletop-end-game"
           aria-label="End game"
           title="End game"
-          disabled={busy || running || readOnly}
+          disabled={busy || running || readOnly || !!draftWrite.active}
           onClick={() => openEnding()}
         >
           <TabletopIcon name="finish" />
@@ -815,7 +1009,7 @@ export function ScorerApp({
             <AmberlyNavigation
               onNavigate={(path) => {
                 setModal(null);
-                onNavigate(path);
+                leaveBoard(() => onNavigate(path));
               }}
             />
           )}
@@ -833,8 +1027,10 @@ export function ScorerApp({
                 aria-current={view === item ? "page" : undefined}
                 onClick={() => {
                   setModal(null);
-                  if (item === "Home" && onHome) onHome();
-                  else setView(item);
+                  leaveBoard(() => {
+                    if (item === "Home" && onHome) onHome();
+                    else setView(item);
+                  });
                 }}
               >
                 <TabletopIcon
@@ -864,9 +1060,9 @@ export function ScorerApp({
               </button>
             )}
           </nav>
-          {(error || state.error) && (
+          {(error || saveError) && (
             <p className="error-banner" role="alert">
-              {error ?? state.error}
+              {error ?? saveError}
             </p>
           )}
           {accountControls}
@@ -902,10 +1098,10 @@ export function ScorerApp({
                 !hasClockRecovery(game) && (
                   <button
                     className="button light"
-                    disabled={busy || running}
+                    disabled={busy || running || !!draftWrite.active}
                     onClick={() => {
                       setError(null);
-                      setModal("recover-clock");
+                      setModal({ ...tableAt(game), type: "recover-clock" });
                     }}
                   >
                     Continue without timing
@@ -914,7 +1110,7 @@ export function ScorerApp({
               {!readOnly && game.status !== "finalized" && (
                 <button
                   className="button light tabletop-end-game"
-                  disabled={busy || running}
+                  disabled={busy || running || !!draftWrite.active}
                   onClick={() => openEnding()}
                 >
                   <TabletopIcon name="finish" />
@@ -992,6 +1188,11 @@ export function ScorerApp({
         onExport={store.exportWorkspace}
       />
     );
+  const finished = view === "Play" && game?.status === "finalized";
+  const resultStatus =
+    finished && game ? familyResultLabel(game, correctionAccess) : undefined;
+  const compactReturn =
+    !!returnView && view === "Play" && game && game.status !== "finalized";
   const returnNavigation = view === "Play" &&
     game &&
     (returnView || game.status === "finalized") && (
@@ -1000,24 +1201,29 @@ export function ScorerApp({
           className="button light"
           onClick={() => {
             setPanelOpen(false);
-            if (returnView) setView(returnView);
-            else if (onNavigate) onNavigate("/family/history");
-            else setView("History");
+            pauseAutomation();
+            leaveBoard(() => {
+              if (returnView) setView(returnView);
+              else if (onNavigate) onNavigate("/family/history");
+              else setView("History");
+            });
           }}
         >
-          ←{" "}
-          {returnView === "Records"
-            ? "Back to records"
-            : returnView === "Home"
-              ? "Back to leaderboard"
-              : "Back to history"}
+          <span aria-hidden="true">←</span>{" "}
+          <span className="return-label">
+            {returnView === "Records"
+              ? "Back to records"
+              : returnView === "Home"
+                ? "Back to leaderboard"
+                : "Back to history"}
+          </span>
         </button>
         {game.status === "finalized" && (
           <button
             className="button light"
             ref={resultReplayButton}
             onClick={() => {
-              resultReplayScroll.current = window.scrollY;
+              replayReturn.current = { y: window.scrollY };
               setReplayGameId(game.id);
               window.scrollTo({ top: 0, behavior: "instant" });
             }}
@@ -1025,7 +1231,8 @@ export function ScorerApp({
             Replay
           </button>
         )}
-        {returnView && returnView !== "History" && (
+        {playAgain}
+        {!compactReturn && returnView && returnView !== "History" && (
           <button
             className="text-button"
             onClick={() => {
@@ -1078,6 +1285,7 @@ export function ScorerApp({
   );
   const beginPanel = view === "Play" &&
     freshGame &&
+    !state.unresolved &&
     (!shared ||
       (state.shared?.gameAccess[game!.id]?.canScore &&
         state.shared.gameAccess[game!.id].scorerUserId ===
@@ -1106,16 +1314,11 @@ export function ScorerApp({
             {game && nameOf(game, game.currentPlayerId)} goes first. The clock
             starts when you’re ready.
           </p>
-          {(state.pending > 0 || state.unresolved) && (
-            <p role="status">
-              Waiting for the saved start to be confirmed. If interrupted, use
-              Retry saved action above.
-            </p>
-          )}
+          {state.pending > 0 && <p role="status">Confirming the start…</p>}
           <button
             type="button"
             className="button primary"
-            disabled={busy || running || !!state.pending || !!state.unresolved}
+            disabled={busy || running || !!state.pending}
             onClick={startClock}
           >
             Begin play <span aria-hidden="true">→</span>
@@ -1127,11 +1330,6 @@ export function ScorerApp({
     const recorded = state.data.games.find((item) => item.id === replayGameId);
     return (
       <div className="app-shell replay-shell">
-        <AmberlyHeader
-          onHome={() => setReplayGameId(null)}
-          onMenu={() => setReplayGameId(null)}
-          menuLabel="Close replay"
-        />
         {recorded ? (
           <GameReplay
             key={`${recorded.id}:${recorded.revision}`}
@@ -1161,27 +1359,43 @@ export function ScorerApp({
       >
         {beginPanel}
         <AmberlyHeader
-          onHome={goHome}
-          onMenu={() => setModal("game-menu")}
+          onHome={() => {
+            pauseAutomation();
+            goHome();
+          }}
+          onMenu={() => {
+            pauseAutomation();
+            setModal("game-menu");
+          }}
           menuOpen={modal === "game-menu"}
           menuLabel="Open game menu"
         >
+          {compactReturn && returnNavigation}
           <div className="spectator-header-actions">
             {shareControl}
             <div className="spectator-header-tools" ref={setViewerTools} />
           </div>
         </AmberlyHeader>
         <main>
-          {(error || state.error) && (
+          {(error || saveError) && (
             <p className="error-banner" role="alert">
-              {error ?? state.error}
+              {error ?? saveError}
             </p>
           )}
-          {returnNavigation}
-          {playAgain}
+          {!compactReturn && returnNavigation}
+          {finished && (
+            <div className="viewer-final-summary">
+              <h1>Final results</h1>
+              <WinnerDetails
+                game={game}
+                profiles={state.data.players}
+                status={resultStatus}
+              />
+            </div>
+          )}
           {draftRecovery}
-          <TurnCoaching game={game} />
           <SpectatorGame
+            coaching={<TurnCoaching game={game} />}
             soundControl={soundControl}
             game={game}
             viewerPlayerId={state.shared?.member.playerId}
@@ -1197,7 +1411,9 @@ export function ScorerApp({
       </div>
     );
   return (
-    <div className={`app-shell ${fitGame ? "game-screen" : ""}`}>
+    <div
+      className={`app-shell ${fitGame ? "game-screen" : finished ? "final-game" : ""}`}
+    >
       {beginPanel}
       {livePreview.connectionFailed && (
         <span className="live-preview-connection" role="status">
@@ -1206,11 +1422,18 @@ export function ScorerApp({
       )}
       <AmberlyHeader
         homeHref={shared ? "/family" : "/"}
-        onHome={goHome}
-        onMenu={() => setModal("game-menu")}
+        onHome={() => {
+          pauseAutomation();
+          goHome();
+        }}
+        onMenu={() => {
+          pauseAutomation();
+          setModal("game-menu");
+        }}
         menuOpen={modal === "game-menu"}
         menuLabel="Open game menu"
       >
+        {fitGame && compactReturn && returnNavigation}
         {fitGame && gameActions}
         {!fitGame && (
           <span className="local-label">
@@ -1227,15 +1450,58 @@ export function ScorerApp({
         />
       )}
       <main>
-        {returnNavigation}
+        {!(fitGame && compactReturn) && returnNavigation}
         {notice && (
           <p className="inline-message" role="status">
             {notice}
           </p>
         )}
-        {(error || state.error) && (
+        {draftWrite.active?.phase === "blocked" && (
+          <div className="error-banner draft-save-error" role="alert">
+            <span>Draft not saved. Keep this page open.</span>
+            <button
+              className="button light"
+              onClick={() => {
+                if (draftWrite.active)
+                  void draftWrite.save(draftWrite.active.draft);
+              }}
+            >
+              Retry draft save
+            </button>
+          </div>
+        )}
+        {leaveWithDraft && (
+          <Modal
+            title="Leave without saving?"
+            onClose={() => setLeaveWithDraft(null)}
+          >
+            <p>
+              The latest entry couldn’t be saved on this device. Leaving will
+              lose those changes. Recorded turns are safe.
+            </p>
+            <div className="dialog-actions">
+              <button
+                className="button light"
+                onClick={() => setLeaveWithDraft(null)}
+              >
+                Keep editing
+              </button>
+              <button
+                className="button danger"
+                onClick={() => {
+                  setLeaveWithDraft(null);
+                  draftWrite.forget();
+                  leaveWithDraft.go();
+                }}
+              >
+                Leave without saving
+              </button>
+            </div>
+          </Modal>
+        )}
+        {(error || (saveError && draftWrite.active?.phase !== "blocked")) && (
           <div className="error-banner" role="alert">
-            <span>{error ?? state.error}</span>
+            <span>{error ?? saveError}</span>
             {error && (
               <button
                 aria-label="Dismiss message"
@@ -1279,21 +1545,47 @@ export function ScorerApp({
           <>
             {view === "Home" && (
               <>
-                <section className="home-intro amberly-welcome">
+                <section
+                  className={`home-intro amberly-welcome${shared ? "" : " local-welcome"}`}
+                >
                   <div>
-                    <span className="eyebrow">Scrabble scorekeeper</span>
+                    <span className="eyebrow">
+                      {shared ? "Scrabble scorekeeper" : "Amberly Games"}
+                    </span>
                     <h1>
                       Game night
                       <br />
                       at Amberly.
                     </h1>
                     <p>
-                      Set up a game, keep score, and look back on the words
-                      worth remembering.
+                      {shared
+                        ? "Set up a game, keep score, and look back on the words worth remembering."
+                        : "Open the family table for shared games, Scrabble Gym and the Record Book."}
                     </p>
+                    {!shared && (
+                      <Link
+                        className="button primary open-family"
+                        href="/family"
+                        prefetch={false}
+                      >
+                        Open family games <span aria-hidden="true">→</span>
+                      </Link>
+                    )}
+                  </div>
+                  <div className={shared ? undefined : "local-games"}>
+                    {!shared && (
+                      <>
+                        <PlayTiles />
+                        <h2>Scrabble on this device</h2>
+                        <p>
+                          Play without signing in. Preview scores and players
+                          stay here.
+                        </p>
+                      </>
+                    )}
                     <div className="home-actions">
                       <button
-                        className="button primary"
+                        className={shared ? "button primary" : "button light"}
                         disabled={!canStart}
                         onClick={() => setModal("setup")}
                       >
@@ -1377,7 +1669,7 @@ export function ScorerApp({
                   gameAccess={state.shared?.gameAccess}
                   games={state.data.games.slice(-3).reverse()}
                   onOpen={openGame}
-                  onReplay={setReplayGameId}
+                  onReplay={replayFromList}
                   renderItem={renderGameItem}
                 />
               </>
@@ -1469,7 +1761,7 @@ export function ScorerApp({
                   gameAccess={state.shared?.gameAccess}
                   games={[...state.data.games].reverse()}
                   onOpen={openGame}
-                  onReplay={setReplayGameId}
+                  onReplay={replayFromList}
                 />
                 {state.shared?.nextCursor && (
                   <button
@@ -1512,9 +1804,10 @@ export function ScorerApp({
                 onHistory={() => setView("History")}
               />
             )}
-            {playAgain}
             {draftRecovery}
-            {view === "Play" && game && <TurnCoaching game={game} />}
+            {view === "Play" && game && !fitGame && !finished && (
+              <TurnCoaching game={game} />
+            )}
             {view === "Play" &&
               (!game ? (
                 <div className="empty-state">
@@ -1544,106 +1837,39 @@ export function ScorerApp({
               ) : (
                 <>
                   <div className="game-heading">
-                    <div>
-                      <span className="eyebrow">
-                        {game.mode === "solo"
-                          ? "Solo practice"
-                          : `${game.players.length} at the table`}{" "}
-                        · {game.direction}
-                      </span>
-                      <h1
-                        className={
-                          !game.result && game.status !== "paused"
-                            ? "sr-only"
-                            : undefined
-                        }
-                      >
-                        {game.result
-                          ? "Final results"
-                          : game.status === "paused"
-                            ? "Game paused"
-                            : "Current game"}
-                      </h1>
-                    </div>
-                    {!fitGame && gameActions}
+                    <h1
+                      className={
+                        game.result || game.status === "paused"
+                          ? undefined
+                          : "sr-only"
+                      }
+                    >
+                      {game.result
+                        ? "Final results"
+                        : game.status === "paused"
+                          ? "Game paused"
+                          : "Current game"}
+                    </h1>
+                    {!fitGame && !finished && gameActions}
                   </div>
                   <div className="game-notices">
-                    {!fitGame && renderGameStatus?.(game)}
-                    <WinnerBanner game={game} profiles={state.data.players} />
+                    <WinnerBanner
+                      game={game}
+                      profiles={state.data.players}
+                      status={resultStatus}
+                    >
+                      {finished && gameActions}
+                      {finished && <TurnCoaching game={game} />}
+                    </WinnerBanner>
+                    {!fitGame && !finished && renderGameStatus?.(game)}
                     {!fitGame && game.tileSupply && (
                       <p className="nonstandard-banner">
-                        Nonstandard tile set · {getTileTotal(game)} tiles · Kept
-                        in history, excluded from player records
+                        Nonstandard tile set · {getTileTotal(game)} tiles
+                        {!finished &&
+                          " · Kept in history, excluded from player records"}
                       </p>
                     )}
-                    {game.assistance && (
-                      <div className="assistance-banner">
-                        <div>
-                          <strong>
-                            {game.status === "finalized"
-                              ? "Finished with assistance"
-                              : "Assisted finishing"}{" "}
-                            · current racks only
-                          </strong>
-                          <p>
-                            {searchNote ||
-                              "All play after assistance starts is excluded from human achievements."}
-                          </p>
-                        </div>
-                        {live && !game.pendingEnd && (
-                          <div className="game-actions">
-                            {running ? (
-                              <button
-                                className="button light"
-                                onClick={() => {
-                                  runningRef.current = false;
-                                  controller.current?.abort();
-                                  setRunning(false);
-                                }}
-                              >
-                                Pause automation
-                              </button>
-                            ) : (
-                              <>
-                                <button
-                                  className="button light"
-                                  disabled={busy}
-                                  onClick={() => void showSuggestions()}
-                                >
-                                  Review suggestions
-                                </button>
-                                <button
-                                  className="button light"
-                                  disabled={busy}
-                                  onClick={() => void autoFinish(false)}
-                                >
-                                  Next assisted turn
-                                </button>
-                                <button
-                                  className="button primary"
-                                  disabled={busy}
-                                  onClick={() => void autoFinish(true)}
-                                >
-                                  Auto-finish
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {game.pendingEnd && !game.result && (
-                      <div className="inline-message">
-                        Play has reached its ending condition. Review leftover
-                        tiles and confirm the result.{" "}
-                        <button
-                          className="text-button"
-                          onClick={() => openEnding()}
-                        >
-                          Review ending →
-                        </button>
-                      </div>
-                    )}
+                    {finished && renderGameStatus?.(game)}
                   </div>
                   <div className="play-layout resizable-play panel-hidden">
                     <div className="table-area">
@@ -1651,6 +1877,8 @@ export function ScorerApp({
                       <Editor
                         key={game.definition.wordBuddy ? buddyKey : game.id}
                         initiallyParked={buddyHeld}
+                        scoringDraftPending={!!draftWrite.active}
+                        sharedGame={shared}
                         onHold={(hold: boolean) => {
                           setBuddyHold(writeWordBuddyHold(buddyScope, hold));
                         }}
@@ -1678,7 +1906,10 @@ export function ScorerApp({
                                 busyRef.current ||
                                 runningRef.current ||
                                 latest.unresolved ||
-                                latest.pending > 0 ||
+                                // The local store counts this operation before it
+                                // invokes the callback. Shared pending is a distinct
+                                // server write and must still prevent promotion.
+                                (shared && latest.pending > 0) ||
                                 latest.scoringElsewhere ||
                                 latest.draftConflicts?.includes(game.id) ||
                                 !canPromoteWordBuddy(
@@ -1709,7 +1940,7 @@ export function ScorerApp({
                         profiles={state.data.players}
                         onOfficialSearch={(query) => setOfficialQuery(query)}
                         savedDraft={state.data.drafts[game.id]}
-                        onUndo={() => setModal("undo")}
+                        onUndo={() => openTurnAction("undo")}
                         undoDisabled={
                           busy ||
                           running ||
@@ -1718,27 +1949,105 @@ export function ScorerApp({
                           !!game.assistance
                         }
                         onRequestExtraTiles={(placements) => {
-                          setExtraTiles({
-                            gameId: game.id,
-                            revision: game.revision,
+                          setError(null);
+                          setModal({
+                            ...tableAt(game),
+                            type: "extra-tiles",
                             placements,
                           });
-                          setError(null);
-                          setModal("extra-tiles");
                         }}
                         locked={
                           busy || running || readOnly || !!game.assistance
                         }
-                        onDraft={(draft) => {
-                          void updatePreview((data) => ({
-                            ...data,
-                            drafts: { ...data.drafts, [game.id]: draft },
-                          })).catch((e) => setError(errorText(e)));
-                        }}
+                        onDraft={draftWrite.save}
                         onRecord={async (placements) =>
                           !!(await execute({ type: "play", placements }))
                         }
                       />
+                      {fitGame && (game.assistance || game.pendingEnd) && (
+                        <section
+                          className="assisted-play"
+                          aria-label={
+                            game.pendingEnd
+                              ? "End of play"
+                              : "Assisted finishing"
+                          }
+                        >
+                          {game.pendingEnd ? (
+                            <>
+                              <strong>
+                                {game.assistance
+                                  ? "Assisted play complete"
+                                  : game.pendingEnd === "natural"
+                                    ? "Rack empty"
+                                    : "No more plays"}
+                              </strong>
+                              {!game.assistance && game.status === "active" && (
+                                <button
+                                  className="button light"
+                                  disabled={
+                                    busy ||
+                                    running ||
+                                    hasDraft ||
+                                    !game.turns.length
+                                  }
+                                  onClick={() => openTurnAction("undo")}
+                                >
+                                  Undo last turn
+                                </button>
+                              )}
+                              <button
+                                className="button primary"
+                                disabled={busy || running}
+                                onClick={() => openEnding()}
+                              >
+                                Review ending
+                              </button>
+                            </>
+                          ) : search ? (
+                            <>
+                              <span role="status">{search.note}</span>
+                              <button
+                                className="button light"
+                                onClick={pauseAutomation}
+                              >
+                                {search.mode === "all"
+                                  ? "Pause automation"
+                                  : "Cancel search"}
+                              </button>
+                            </>
+                          ) : game.status === "paused" ? (
+                            <strong>Assisted play paused</strong>
+                          ) : (
+                            <>
+                              <strong>Assisted · no new draws</strong>
+                              <div className="assisted-options">
+                                <button
+                                  className="button light"
+                                  disabled={busy}
+                                  onClick={() => void searchAssisted("review")}
+                                >
+                                  Review suggestions
+                                </button>
+                                <button
+                                  className="button light"
+                                  disabled={busy}
+                                  onClick={() => void searchAssisted("next")}
+                                >
+                                  Play one turn
+                                </button>
+                                <button
+                                  className="button primary"
+                                  disabled={busy}
+                                  onClick={() => void searchAssisted("all")}
+                                >
+                                  Auto-finish
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </section>
+                      )}
                       {!fitGame && turnActions}
                     </div>
                     <GameScorePanel
@@ -1748,7 +2057,7 @@ export function ScorerApp({
                       <aside className="score-panel">
                         <div className="panel-heading">
                           <h2>Score sheet</h2>
-                          <span>{game.turns.length} turns</span>
+                          <span>{countLabel(game.turns.length, "turn")}</span>
                         </div>
                         <div className="segmented full">
                           {(["Rounds", "Turns"] as const).map((t) => (
@@ -1787,6 +2096,7 @@ export function ScorerApp({
                             </p>
                             <RoundTable
                               game={game}
+                              profiles={state.data.players}
                               cumulative={cumulative}
                               onTurn={openTurn}
                             />
@@ -1850,7 +2160,7 @@ export function ScorerApp({
                                 ? " · Unequal turns"
                                 : ""}
                               <br />
-                              Development game · excluded from family records
+                              {familyResultLabel(game, correctionAccess)}
                             </p>
                           </div>
                         )}
@@ -1880,7 +2190,10 @@ export function ScorerApp({
                             )}
                           </details>
                         )}
-                        <CountCorrectionHistory game={game} />
+                        <CountCorrectionHistory
+                          game={game}
+                          accountId={state.shared?.member.userId}
+                        />
                         {!!game.verifiedWords?.length && (
                           <details className="verified-word-history">
                             <summary>
@@ -1932,15 +2245,26 @@ export function ScorerApp({
             : "Local preview · saved on this device"}
         </span>
       </footer>
-      {modal === "suggestions" && suggestions && (
-        <Modal title="Assisted suggestions" onClose={() => setModal(null)} wide>
+      {suggestions && (
+        <Modal
+          title="Assisted suggestions"
+          onClose={closeTurnAction}
+          dismissible={!busy}
+          wide
+        >
+          {tableError && (
+            <p role="alert" className="inline-message">
+              {tableError}
+            </p>
+          )}
           <p>
             {nameOf(suggestions.game, suggestions.game.currentPlayerId)} ·
             Ranked by complete turn score within{" "}
             {lexiconDetails(suggestions.game.lexicon).count.toLocaleString(
               "en-US",
             )}{" "}
-            words in this game’s list. These are assisted moves.
+            words in this game’s list. Equal scores are tied. Ranking does not
+            account for future turns.
           </p>
           <div className="suggestion-list">
             {suggestions.moves.map((move, i) => (
@@ -1950,7 +2274,8 @@ export function ScorerApp({
                     {i + 1}. {move.words.map((w) => w.word).join(" + ")}
                   </strong>
                   <p>
-                    {move.score} points · {move.newTileCount} tiles ·{" "}
+                    {pointsLabel(move.score)} ·{" "}
+                    {countLabel(move.newTileCount, "tile")} ·{" "}
                     {move.placements
                       .map(
                         (p) =>
@@ -1961,18 +2286,8 @@ export function ScorerApp({
                 </div>
                 <button
                   className="button primary"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (
-                      await execute(
-                        { type: "play", placements: move.placements },
-                        suggestions.game,
-                      )
-                    ) {
-                      setModal(null);
-                      setSuggestions(null);
-                    }
-                  }}
+                  disabled={busy || staleTable}
+                  onClick={() => void playSuggestion(move)}
                 >
                   Play suggestion {i + 1}
                 </button>
@@ -1987,81 +2302,64 @@ export function ScorerApp({
               </p>
               <button
                 className="button primary"
-                disabled={busy}
-                onClick={async () => {
-                  if (
-                    await execute(
-                      { type: "assisted-pass", solverVersion: SOLVER_VERSION },
-                      suggestions.game,
-                    )
-                  ) {
-                    setModal(null);
-                    setSuggestions(null);
-                  }
-                }}
+                disabled={busy || staleTable}
+                onClick={() => void playSuggestion()}
               >
                 Record assisted pass
               </button>
             </>
           )}
-          {error && (
-            <p role="alert" className="inline-message">
-              {error}
-            </p>
-          )}
         </Modal>
       )}
       {setupDialog}
-      {modal === "extra-tiles" && game && extraTiles && (
+      {table?.type === "extra-tiles" && (
         <ExtraTiles
-          game={game}
-          placements={extraTiles.placements}
+          game={table.game}
+          accountId={state.shared?.member.userId}
+          placements={table.placements}
           busy={busy}
-          error={error}
-          onClose={() => setModal(null)}
+          blocked={staleTable || !!draftWrite.active}
+          error={tableError}
+          onClose={closeTurnAction}
           onSave={async (command) => {
-            if (
-              game.id !== extraTiles.gameId ||
-              game.revision !== extraTiles.revision
-            ) {
-              setError(
-                "The game changed. Return to the board and review the letters again.",
-              );
-              return;
-            }
-            if (await execute(command)) {
+            if (staleTable || draftWrite.active) return;
+            if (await execute(command, table.game, table.basis)) {
               setModal(null);
               setNotice(
-                "Extra tiles recorded. Your letters are still on the board; enter the board to review your turn.",
+                "Extra tiles recorded. Your letters are on the board. Review the turn when you’re ready.",
               );
             }
           }}
         />
       )}
-      {modal === "counts" && game && (
+      {table?.type === "counts" && (
         <CountCheck
-          key={`${game.id}-${game.revision}`}
-          game={game}
+          game={table.game}
+          accountId={state.shared?.member.userId}
           busy={busy}
-          error={error}
+          blocked={staleTable}
+          error={tableError}
           hasDraft={hasDraft}
-          ending={countOrigin !== "bag"}
-          onClose={() => setModal(null)}
+          ending={table.origin !== "bag"}
+          onClose={closeTurnAction}
           onConfirm={async (correction) => {
-            const hadEnding = !!game.pendingEnd;
-            const updated = correction ? await execute(correction) : game;
+            if (staleTable || busyRef.current) return;
+            const updated = correction
+              ? await execute(correction, table.game, table.basis)
+              : table.game;
             if (!updated) return;
-            if (countOrigin === "assist")
-              setModal(updated.pendingEnd ? "end" : "assist");
+            const snapshot = tableAt(updated);
+            if (table.origin === "assist")
+              setModal({
+                ...snapshot,
+                type: updated.pendingEnd ? "end" : "assist",
+              });
             else if (
-              countOrigin === "end" &&
-              (!hadEnding || updated.pendingEnd)
+              updated.pendingEnd ||
+              (table.origin === "end" && !table.game.pendingEnd)
             )
-              setModal("end");
-            else if (updated.pendingEnd) {
-              setCountOrigin("end");
-              setModal("end");
-            } else {
+              setModal({ ...snapshot, type: "end" });
+            else {
               setModal(null);
               setNotice(
                 correction
@@ -2072,41 +2370,80 @@ export function ScorerApp({
           }}
         />
       )}
-      {(modal === "end" || modal === "assist") && game && (
+      {(table?.type === "end" || table?.type === "assist") && (
         <Ending
-          game={game}
-          mode={modal}
+          shared={shared}
+          game={table.game}
+          mode={table.type}
           busy={busy}
-          error={error}
+          blocked={staleTable}
+          error={tableError}
           hasDraft={hasDraft}
-          onClose={() => setModal(null)}
-          onAssist={() => setModal("assist")}
+          onClose={closeTurnAction}
+          onAssist={() => setModal({ ...table, type: "assist" })}
           input={
-            game.assistance
+            table.game.assistance
               ? Object.fromEntries(
-                  game.order.map((id) => [
+                  table.game.order.map((id) => [
                     id,
-                    game.assistance!.racks[id].join(""),
+                    table.game.assistance!.racks[id].join(""),
                   ]),
                 )
-              : (endingInputs[game.id] ??
-                Object.fromEntries(game.order.map((id) => [id, ""])))
+              : (endingInputs[endingKey] ??
+                Object.fromEntries(table.game.order.map((id) => [id, ""])))
           }
           setInput={(input) =>
-            setEndingInputs((previous) => ({ ...previous, [game.id]: input }))
+            setEndingInputs((previous) => ({ ...previous, [endingKey]: input }))
           }
           onCheckCounts={() => {
             setError(null);
-            setCountOrigin(modal === "assist" ? "assist" : "end");
-            setModal("counts");
+            setModal({
+              ...table,
+              type: "counts",
+              origin: table.type === "assist" ? "assist" : "end",
+            });
           }}
           onAction={async (action) => {
-            const next = await execute(action);
+            if (staleTable) return;
+            const next = await execute(action, table.game, table.basis);
             if (next) setModal(null);
           }}
         />
       )}
-      {modal === "exchange" && game && (
+      {turnAction?.type === "pass" && (
+        <Modal
+          title={`Skip ${turnAction.playerName}’s turn?`}
+          dismissible={!busy}
+          onClose={closeTurnAction}
+        >
+          <p>
+            Turn {turnAction.turnNumber} will score zero points. No tiles will
+            be exchanged.
+          </p>
+          {actionError && (
+            <p className="inline-message" role="alert">
+              {actionError}
+            </p>
+          )}
+          <div className="dialog-actions">
+            <button
+              className="button light"
+              disabled={busy}
+              onClick={closeTurnAction}
+            >
+              Keep playing
+            </button>
+            <button
+              className="button primary"
+              disabled={busy || running || staleAction}
+              onClick={() => void confirmTurnAction()}
+            >
+              {busy ? "Saving…" : `Skip ${turnAction.playerName}’s turn`}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {turnAction?.type === "exchange" && game && (
         <SimpleAction
           title="Exchange tiles"
           label="How many tiles?"
@@ -2116,54 +2453,54 @@ export function ScorerApp({
             game.expectedBagCount,
             game.expectedRackCounts[game.currentPlayerId],
           )}
-          busy={busy}
-          error={error}
-          onClose={() => setModal(null)}
-          onSubmit={async (value) => {
-            if (await execute({ type: "exchange", count: Number(value) }))
-              setModal(null);
-          }}
-          description="Set those tiles aside, draw the same number from the bag, then return the discards. This uses your turn and scores zero."
+          busy={busy || running || staleAction}
+          error={actionError}
+          onClose={closeTurnAction}
+          onSubmit={confirmTurnAction}
+          description={`This uses ${turnAction.playerName}’s turn and scores zero. Set those tiles aside, draw the same number from the bag, then return the discards.`}
         />
       )}
-      {modal === "recover-clock" && game && (
+      {table?.type === "recover-clock" && (
         <SimpleAction
           title="Continue without timing"
           label="Reason for stopping timing"
           type="text"
           initial="Device clock changed"
-          busy={busy || running || readOnly}
-          error={error}
+          busy={busy || running || staleTable || !!draftWrite.active}
+          error={tableError}
           onClose={() => {
             if (!busyRef.current) setModal(null);
           }}
           confirmLabel="Continue without timing"
           description="Use this if an incorrect device clock is blocking play. Timing statistics for this entire game will be unavailable. Scores, recorded turns and your current entry are retained. Timing cannot be restarted in this game."
           onSubmit={async (reason) => {
+            if (staleTable || draftWrite.active) return;
             if (
-              await execute({
-                type: "recover-clock",
-                timingPolicy: CLOCK_RECOVERY_POLICY,
-                reason: reason.trim(),
-              })
+              await execute(
+                {
+                  type: "recover-clock",
+                  timingPolicy: CLOCK_RECOVERY_POLICY,
+                  reason: reason.trim(),
+                },
+                table.game,
+                table.basis,
+              )
             )
               setModal(null);
           }}
         />
       )}
-      {modal === "undo" && (
+      {turnAction?.type === "undo" && (
         <SimpleAction
           title="Undo the last turn"
           label="Reason for the correction"
           type="text"
           initial="Entry correction"
-          busy={busy}
-          error={error}
-          onClose={() => setModal(null)}
-          onSubmit={async (reason) => {
-            if (await execute({ type: "undo", reason })) setModal(null);
-          }}
-          description="The original turn remains in the journal. Board, score, tile counts, and play order will be restored together. Reconcile the physical board and any tiles already drawn."
+          busy={busy || running || staleAction}
+          error={actionError}
+          onClose={closeTurnAction}
+          onSubmit={confirmTurnAction}
+          description={`Undo ${turnAction.playerName}’s turn ${turnAction.turnNumber}? The original stays in the journal. The board, scores and turn order will go back together. Return any tiles you drew.`}
         />
       )}
       {modal === "examples" && (
@@ -2180,6 +2517,7 @@ export function ScorerApp({
       {officialQuery !== null && game && (
         <OfficialWordSearch
           storageScope={shared ? "family" : "device"}
+          accountId={state.shared?.member.userId}
           initialQuery={officialQuery}
           onClose={() => setOfficialQuery(null)}
           onSave={(words) =>
@@ -2235,7 +2573,13 @@ export function ScorerApp({
           <p>
             {selectedTurn.source === "assisted"
               ? "Assisted play · excluded from human achievements"
-              : "Human play in a development game"}
+              : !shared
+                ? "Played on this device"
+                : correctionAccess?.mode === "practice"
+                  ? "Private test"
+                  : game.definition.wordBuddy
+                    ? "Human play · Word Buddy"
+                    : "Human play · Classic"}
           </p>
           <div className="score-breakdown">
             {selectedTurn.words.map((w) => (
@@ -2404,7 +2748,8 @@ function GameList({
                     ? "Private test · "
                     : ""}
                   {g.definition.wordBuddy ? "Word Buddy" : "Classic"} ·{" "}
-                  {g.turns.length} turns · {g.assistance ? "Assisted · " : ""}
+                  {countLabel(g.turns.length, "turn")} ·{" "}
+                  {g.assistance ? "Assisted · " : ""}
                   {g.status === "finalized"
                     ? g.result?.reason === "early"
                       ? "Ended early"
@@ -2431,6 +2776,7 @@ function GameList({
             </button>
             <button
               className="button light replay-entry"
+              data-replay-id={g.id}
               onClick={() => onReplay(g.id)}
               aria-label={`Replay ${historyLabel(g.players, [], profiles, undefined, " and ")}`}
             >
@@ -2455,9 +2801,11 @@ function GameList({
   );
 }
 function Ending({
+  shared,
   game,
   mode,
   busy,
+  blocked,
   error,
   hasDraft,
   onClose,
@@ -2467,9 +2815,11 @@ function Ending({
   setInput,
   onAction,
 }: {
+  shared: boolean;
   game: GameState;
   mode: "end" | "assist";
   busy: boolean;
+  blocked: boolean;
   error: string | null;
   hasDraft: boolean;
   onClose: () => void;
@@ -2498,7 +2848,7 @@ function Ending({
         )
       : [];
   const rackEntryHelp = missingRacks.length
-    ? `Enter the remaining letters to enable assisted finish: ${missingRacks.map((player) => `${nameOf(game, player)} — ${game.expectedRackCounts[player]} tiles`).join("; ")}. If a physical rack is actually empty, use Check counts again to correct the recorded counts.`
+    ? `Enter the remaining letters to enable assisted finish: ${missingRacks.map((player) => `${nameOf(game, player)} — ${countLabel(game.expectedRackCounts[player], "tile")}`).join("; ")}. If a physical rack is actually empty, use Check counts again to correct the recorded counts.`
     : null;
   const action: Action =
     mode === "assist"
@@ -2522,6 +2872,7 @@ function Ending({
     <Modal
       title={mode === "assist" ? "Finish with assistance" : "Review the ending"}
       onClose={onClose}
+      dismissible={!busy}
       wide
     >
       {hasDraft ? (
@@ -2538,9 +2889,11 @@ function Ending({
         <>
           <p>
             {mode === "assist"
-              ? "Enter each player’s actual rack. The app will continue in play order using these tiles only, with no new draws. Suggestions and all later play remain assisted."
+              ? "Enter each player’s actual rack. There are no new draws. Confirming switches this game to assisted play permanently. The result stays out of competitive records."
               : game.pendingEnd
-                ? "Play has reached its ending condition. Check the remaining racks and final adjustments before confirming."
+                ? game.assistance
+                  ? "The scores below use the remaining assisted racks. Check the final adjustments before confirming."
+                  : "Play has reached its ending condition. Check the remaining racks and final adjustments before confirming."
                 : "This game will be marked ended early. Remaining rack values are deducted, and the result stays outside normal competitive records."}
           </p>
           {mode === "assist" && (
@@ -2552,68 +2905,109 @@ function Ending({
               transfer.
             </p>
           )}
-          <UnassignedRackTiles game={game} input={input} />
-          <div className="rack-fields">
-            {game.order.map((p) => (
-              <div key={p}>
-                <TileRackInput
-                  label={`${nameOf(game, p)} remaining tiles`}
-                  value={input[p]}
-                  availableTiles={availableRackTiles(
-                    game.board,
-                    getTileSupply(game),
-                    game.order
-                      .filter((id) => id !== p)
-                      .map((id) => input[id] ?? ""),
-                  )}
-                  onChange={(value) => setInput({ ...input, [p]: value })}
-                  readOnly={!!game.assistance || busy}
-                />
-                <small className="rack-expected">
-                  {game.expectedRackCounts[p]} tiles expected
-                </small>
+          {!game.assistance && (
+            <>
+              <UnassignedRackTiles game={game} input={input} />
+              <div className="rack-fields">
+                {game.order.map((p) => (
+                  <div key={p}>
+                    <TileRackInput
+                      label={`${nameOf(game, p)} remaining tiles`}
+                      value={input[p]}
+                      availableTiles={availableRackTiles(
+                        game.board,
+                        getTileSupply(game),
+                        game.order
+                          .filter((id) => id !== p)
+                          .map((id) => input[id] ?? ""),
+                      )}
+                      onChange={(value) => setInput({ ...input, [p]: value })}
+                      readOnly={busy || blocked}
+                    />
+                    <small className="rack-expected">
+                      {game.expectedRackCounts[p]}{" "}
+                      {game.expectedRackCounts[p] === 1 ? "tile" : "tiles"}{" "}
+                      expected
+                    </small>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <p className="muted">
-            Use ? for a physical blank. Spaces between letters are ignored.
-          </p>
+              <p className="muted">
+                Use ? for a physical blank. Spaces between letters are ignored.
+              </p>
+            </>
+          )}
           {!game.assistance && (
             <button
               className="text-button"
-              disabled={busy}
+              disabled={busy || blocked}
               onClick={onCheckCounts}
             >
               Check counts again
             </button>
           )}
           {result && (
-            <div className="table-scroll">
-              <table className="ending-table">
-                <thead>
-                  <tr>
-                    <th>Player</th>
-                    <th>Score</th>
-                    <th>Leftovers</th>
-                    <th>Transfer</th>
-                    <th>Final</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {game.order.map((p) => (
-                    <tr key={p}>
-                      <th>{nameOf(game, p)}</th>
-                      <td>{game.scores[p]}</td>
-                      <td>−{result.adjustments[p].deduction}</td>
-                      <td>+{result.adjustments[p].transfer}</td>
-                      <td>
-                        <strong>{result.scores[p]}</strong>
-                      </td>
+            <>
+              <div className="table-scroll ending-breakdown">
+                <table className="ending-table">
+                  <caption className="sr-only">
+                    Score after rack deductions and transfers
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th>Player</th>
+                      <th>Score − rack + transfer</th>
+                      <th>Final</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {game.order.map((p) => (
+                      <tr key={p}>
+                        <th scope="row">
+                          {nameOf(game, p)}
+                          {game.assistance && (
+                            <small className="ending-rack">
+                              {game.assistance.racks[p].join(" ") ||
+                                "Empty rack"}
+                            </small>
+                          )}
+                        </th>
+                        <td>
+                          <span className="ending-math">
+                            <span>{game.scores[p]}</span>
+                            <span>−{result.adjustments[p].deduction}</span>
+                            <span>+{result.adjustments[p].transfer}</span>
+                          </span>
+                        </td>
+                        <td>
+                          <strong>{result.scores[p]}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="ending-outcome" role="status">
+                <strong>
+                  {game.mode === "solo"
+                    ? `Final score · ${result.scores[game.order[0]]}`
+                    : result.winnerIds.length === 1
+                      ? `${nameOf(game, result.winnerIds[0])} would win with ${result.scores[result.winnerIds[0]]} ${Math.abs(result.scores[result.winnerIds[0]]) === 1 ? "point" : "points"}.`
+                      : `${result.winnerIds.map((id) => nameOf(game, id)).join(" & ")} would tie at ${result.scores[result.winnerIds[0]]}.`}
+                </strong>{" "}
+                {result.winnerIds.length === 1 &&
+                  game.order.some(
+                    (id) =>
+                      id !== result.winnerIds[0] &&
+                      result.scores[id] === result.scores[result.winnerIds[0]],
+                  ) &&
+                  "Tied final scores go to the higher score before adjustments. "}
+                Confirming locks these scores. Return to the game to check a
+                turn first.
+                {shared &&
+                  " Later, choose Report a concern in the game menu to flag a mistake for review."}
+              </p>
+            </>
           )}
           {(invalid || (checked && !checked.ok) || error) && (
             <p className="inline-message" role="status">
@@ -2628,17 +3022,21 @@ function Ending({
             </p>
           )}
           <div className="dialog-actions">
-            <button className="button light" onClick={onClose}>
+            <button className="button light" disabled={busy} onClick={onClose}>
               Return to game
             </button>
             {mode === "end" && !game.assistance && !game.pendingEnd && (
-              <button className="button light" onClick={onAssist}>
+              <button
+                className="button light"
+                disabled={busy || blocked}
+                onClick={onAssist}
+              >
                 Use assisted finish
               </button>
             )}
             <button
               className="button primary"
-              disabled={busy || !checked?.ok || invalid}
+              disabled={busy || blocked || !checked?.ok || invalid}
               onClick={() => void onAction(action)}
             >
               {mode === "assist"

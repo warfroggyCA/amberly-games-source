@@ -45,3 +45,18 @@ before refreshing and re-enter them afterward. Do not clear website data.
 Release still requires the exact-commit protected Verify workflow and the
 approved Preview/canonical-alias process in `releasing.md`. Physical-device and
 signed-in hosted acceptance remain separate from browser emulation.
+
+## Returning to the right table
+
+The Games shortcut shows the matchup, game mode and number of turns or
+rounds. It describes the existing resume or view action to assistive
+technology. The action comes first for touch and keyboard users. When two
+tables are open, compare local start times in the list. Games created in
+the same minute show seconds too. These are display details. Selection
+still uses the game ID, and existing family visibility rules and shortcut
+order are unchanged. Home uses already loaded game data.
+
+Regression coverage in `scrabble-discovery.spec.ts` opens two games with the
+same players in the same minute and verifies which ID was requested.
+`crokinole-journeys.spec.ts` checks the shortcut and recent game against the
+match actually created.

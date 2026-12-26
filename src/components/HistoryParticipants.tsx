@@ -1,4 +1,5 @@
 "use client";
+import { pointsLabel } from "../lib/score-labels";
 import { useMemo } from "react";
 import {
   historyParticipants,
@@ -54,7 +55,7 @@ export function HistoryParticipants({
             <strong className="history-participant-name">{side.name}</strong>
             {totals && Number.isFinite(totals[side.id]) && (
               <span className="history-participant-score">
-                {totals[side.id]} points
+                {pointsLabel(totals[side.id])}
               </span>
             )}
           </span>

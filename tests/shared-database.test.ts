@@ -346,7 +346,25 @@ suite("isolated real PostgreSQL shared family repository", () => {
     });
     expect(created.game!.definition.wordBuddy).toBe(true);
     const token = randomBytes(32).toString("hex");
-    await f.mutate({ type: "create-watch-link", gameId: "buddy", token });
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const requestId = randomUUID();
+    const link = {
+      type: "create-watch-link" as const,
+      gameId: "buddy",
+      tokenHash,
+    };
+    await f.mutate(link, f.admin, requestId);
+    expect(await f.mutate(link, f.admin, requestId)).toMatchObject({
+      replayed: true,
+    });
+    await expect(repository.readWatchRefresh(tokenHash)).rejects.toMatchObject({
+      status: 404,
+    });
+    await code(
+      f.mutate({ ...link, tokenHash: "invalid" }),
+      "INVALID_WATCH_TOKEN",
+    );
+    await code(f.mutate({ ...link, token }), "INVALID_REQUEST");
     const initial = await repository.readWatchRefresh(token);
     expect(initial.game).toMatchObject({
       wordBuddy: true,
@@ -1368,6 +1386,12 @@ suite("isolated real PostgreSQL shared family repository", () => {
     const f = await fixture(),
       other = await fixture();
     await expect(
+      repository.requireWordAccess(f.guest, f.familyId),
+    ).resolves.toBeUndefined();
+    await expect(
+      repository.requireWordAccess(other.admin, f.familyId),
+    ).rejects.toMatchObject({ code: "NOT_A_MEMBER" });
+    await expect(
       repository.confirmWords(f.guest, f.familyId, ["ZZNOPE"]),
     ).rejects.toThrow();
     const [first, retry] = await Promise.all([
@@ -1940,8 +1964,10 @@ suite("isolated real PostgreSQL shared family repository", () => {
       gameId: game.id,
       expectedRevision: 0,
       reason: "Duplicate game",
+      generation: 1,
     };
     await code(f.mutate(op, f.guest), "FORBIDDEN");
+    await code(f.mutate({ ...op, generation: 2 }), "SCORER_CONFLICT");
     await code(f.mutate({ ...op, expectedRevision: 1 }), "REVISION_CONFLICT");
     await code(f.mutate({ ...op, reason: " " }), "INVALID_REQUEST");
     await owner`update scrabble.game_heads set scorer_user_id=${f.guest.userId}::uuid where family_id=${f.familyId}::uuid and game_id=${game.id}`;

@@ -11,6 +11,8 @@ type Correction = Omit<
 export function CountCheck({
   game,
   busy,
+  accountId,
+  blocked = false,
   error,
   hasDraft,
   ending,
@@ -19,6 +21,8 @@ export function CountCheck({
 }: {
   game: GameState;
   busy: boolean;
+  accountId?: string;
+  blocked?: boolean;
   error: string | null;
   hasDraft: boolean;
   ending: boolean;
@@ -32,7 +36,8 @@ export function CountCheck({
   );
   const [bag, setBag] = useState(String(game.expectedBagCount));
   const [reason, setReason] = useState("");
-  const [scorer, setScorer] = useState("");
+  const [name, setScorer] = useState("");
+  const scorer = accountId ?? name;
   const setSize = getTileTotal(game);
   const boardCount = game.board.flat().filter(Boolean).length;
   const integer = (value: string, max: number) =>
@@ -63,7 +68,7 @@ export function CountCheck({
     total === setSize &&
     (!changed || (textValid(reason, 200) && textValid(scorer, 60)));
   return (
-    <Modal title="Check the table" onClose={onClose} wide>
+    <Modal title="Check the table" onClose={onClose} dismissible={!busy} wide>
       {hasDraft ? (
         <>
           <p>
@@ -78,7 +83,7 @@ export function CountCheck({
         <form
           onSubmit={async (event) => {
             event.preventDefault();
-            if (busy || !canConfirm) return;
+            if (busy || blocked || !canConfirm) return;
             await onConfirm(
               changed
                 ? {
@@ -102,7 +107,7 @@ export function CountCheck({
                 ? "Everyone has passed twice. Check the table before reviewing the ending."
                 : "Count the physical tiles in the bag and on each rack. The app’s expected counts are prefilled."}
           </p>
-          <fieldset className="bag-check" disabled={busy}>
+          <fieldset className="bag-check" disabled={busy || blocked}>
             <legend>Is the bag empty?</legend>
             <div className="segmented">
               <button
@@ -158,7 +163,7 @@ export function CountCheck({
                     min={0}
                     max={7}
                     required
-                    disabled={busy}
+                    disabled={busy || blocked}
                     value={racks[id]}
                     onChange={(e) =>
                       setRacks({ ...racks, [id]: e.target.value })
@@ -180,8 +185,8 @@ export function CountCheck({
             {total !== null && total !== setSize && (
               <p>
                 {total < setSize
-                  ? `${setSize - total} tiles are unaccounted for.`
-                  : `There are ${total - setSize} extra tiles in these counts.`}{" "}
+                  ? `${setSize - total} ${setSize - total === 1 ? "tile is" : "tiles are"} unaccounted for.`
+                  : `There ${total - setSize === 1 ? "is 1 extra tile" : "are " + (total - setSize) + " extra tiles"} in these counts.`}{" "}
                 Check the bag, racks, and recorded board.
               </p>
             )}
@@ -201,24 +206,26 @@ export function CountCheck({
                   placeholder="e.g. Missed a draw"
                   maxLength={200}
                   required
-                  disabled={busy}
+                  disabled={busy || blocked}
                 />
               </label>
-              <label className="field">
-                Scorer name
-                <input
-                  value={scorer}
-                  onChange={(e) => setScorer(e.target.value)}
-                  placeholder="Your name"
-                  maxLength={60}
-                  required
-                  disabled={busy}
-                />
-              </label>
+              {!accountId && (
+                <label className="field">
+                  Scorer name
+                  <input
+                    value={scorer}
+                    onChange={(e) => setScorer(e.target.value)}
+                    placeholder="Your name"
+                    maxLength={60}
+                    required
+                    disabled={busy || blocked}
+                  />
+                </label>
+              )}
               <p className="muted">
-                The reason, counts, scorer name, and time stay in the game
-                history. This local preview records the name you enter; family
-                sign-in will identify the scorer in the shared app.
+                The reason, counts, time and{" "}
+                {accountId ? "your signed-in account" : "the name you enter"}{" "}
+                stay in the game history.
               </p>
             </div>
           )}
@@ -226,7 +233,7 @@ export function CountCheck({
             If the recorded board is wrong, return to correct the move. Rack and
             bag counts cannot change a word or its score.
             {changed &&
-              " After saving these counts, this preview can only undo later turns."}
+              " After saving these counts, you can only undo later turns."}
           </p>
           {error && (
             <p className="inline-message" role="alert">
@@ -234,10 +241,18 @@ export function CountCheck({
             </p>
           )}
           <div className="dialog-actions">
-            <button type="button" className="button light" onClick={onClose}>
+            <button
+              type="button"
+              className="button light"
+              disabled={busy}
+              onClick={onClose}
+            >
               Return to game
             </button>
-            <button className="button primary" disabled={busy || !canConfirm}>
+            <button
+              className="button primary"
+              disabled={busy || blocked || !canConfirm}
+            >
               {changed
                 ? "Save count correction"
                 : ending
@@ -251,7 +266,13 @@ export function CountCheck({
   );
 }
 
-export function CountCorrectionHistory({ game }: { game: GameState }) {
+export function CountCorrectionHistory({
+  game,
+  accountId,
+}: {
+  game: GameState;
+  accountId?: string;
+}) {
   const corrections = game.events.filter(
     (event) =>
       event.command.type === "reconcile" ||
@@ -274,7 +295,12 @@ export function CountCorrectionHistory({ game }: { game: GameState }) {
           <div key={event.sequence}>
             <strong>{command.reason}</strong>
             <p>
-              {command.recordedBy} ·{" "}
+              {accountId
+                ? command.recordedBy === accountId
+                  ? "You"
+                  : "Family scorer"
+                : command.recordedBy}{" "}
+              ·{" "}
               <time dateTime={command.recordedAt}>
                 {new Date(command.recordedAt).toLocaleString()}
               </time>

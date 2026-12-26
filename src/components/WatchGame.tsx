@@ -1,19 +1,44 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useGameSounds } from "./useGameSounds";
-import { TurnCoaching } from "./TurnCoaching";
-import { SpectatorGame } from "./SpectatorGame";
+import dynamic from "next/dynamic";
 import { Modal } from "./Modal";
 import { TabletopIcon } from "./TabletopIcon";
 import { BrandWordmark } from "./BrandWordmark";
 import {
   currentLiveDraft,
+  draftCadence,
   LIVE_DRAFT_POLL_MS,
   type LiveDraft,
 } from "../lib/live-draft";
 import type { SpectatorState } from "../lib/shared-contract";
 import "./family-shared.css";
 import "./persistent-board.css";
+const SpectatorGame = dynamic(
+  () => import("./SpectatorGame").then((m) => m.SpectatorGame),
+  {
+    loading: () => <p role="status">Opening the live scoreboard…</p>,
+  },
+);
+const TurnCoaching = dynamic(() =>
+  import("./TurnCoaching").then((m) => m.TurnCoaching),
+);
+
+function hasScoreboard(game: SpectatorState | null) {
+  return (
+    !!game &&
+    typeof game.id === "string" &&
+    Array.isArray(game.players) &&
+    game.players.length > 0 &&
+    Array.isArray(game.order) &&
+    Array.isArray(game.turns) &&
+    !!game.scores &&
+    Array.isArray(game.board) &&
+    game.board.length === 15 &&
+    game.board.every((row) => Array.isArray(row) && row.length === 15)
+  );
+}
+
 export function WatchGame() {
   const [game, setGame] = useState<SpectatorState | null>(null);
   const [draft, setDraft] = useState<LiveDraft | null>(null);
@@ -30,16 +55,52 @@ export function WatchGame() {
     let draftRequest: AbortController | null = null;
     let draftBusy = false;
     let version = "";
+    const cadence = draftCadence();
+    const token = location.hash.slice(1);
+    const closeView = (
+      reason = "This viewing link has expired or was closed. Ask the scorer for a new link.",
+    ) => {
+      stopped = true;
+      currentGame.current = null;
+      request?.abort();
+      draftRequest?.abort();
+      setDraft(null);
+      setGame(null);
+      setMenu(false);
+      setError(reason);
+    };
+    // Check authorization before parsing the body. Either endpoint can close
+    // this view, including a proxy response with no JSON or a delayed sibling.
+    const ended = (response: Response, controller: AbortController) => {
+      if (disposed || stopped || controller.signal.aborted) return true;
+      if ([401, 403, 404, 410].includes(response.status)) {
+        closeView();
+        return true;
+      }
+      return false;
+    };
+    const offline = () => {
+      if (disposed || stopped) return;
+      request?.abort();
+      draftRequest?.abort();
+      setDraft(null);
+      setError(
+        currentGame.current
+          ? "Offline. Showing the last score. Reconnecting…"
+          : "Offline. Reconnecting to the game…",
+      );
+    };
     const load = async () => {
       if (disposed || stopped || busy || document.visibilityState !== "visible")
         return;
-      const token = location.hash.slice(1);
       if (!/^[a-f0-9]{64}$/.test(token)) {
-        setGame(null);
-        setError(
+        closeView(
           "This viewing link is incomplete. Ask the scorer for a new link.",
         );
-        stopped = true;
+        return;
+      }
+      if (navigator.onLine === false) {
+        offline();
         return;
       }
       busy = true;
@@ -56,24 +117,18 @@ export function WatchGame() {
           cache: "no-store",
           signal: controller.signal,
         });
+        if (ended(response, controller)) return;
+        if (!response.ok) throw new Error("Scoreboard unavailable");
         const result = await response.json();
         if (disposed || stopped || controller.signal.aborted) return;
-        if (!response.ok) {
-          if (response.status === 404 || response.status === 401) {
-            setGame(null);
-            stopped = true;
-          }
-          setError(
-            result.error ?? "The live view is unavailable. Reconnecting…",
-          );
-          return;
-        }
         if (result.game === null) {
           if (!currentGame.current || !version || result.version !== version)
             throw new Error("Incomplete scoreboard refresh");
           setError(null);
           return;
         }
+        if (!hasScoreboard(result.game))
+          throw new Error("Incomplete scoreboard");
         version =
           typeof result.version === "string" &&
           /^[a-f0-9]{32}$/.test(result.version)
@@ -87,11 +142,13 @@ export function WatchGame() {
           previous.id !== result.game.id ||
           previous.revision !== result.game.revision ||
           previous.scorerGeneration !== result.game.scorerGeneration
-        )
+        ) {
+          cadence.reset();
           setDraft(currentLiveDraft(result.game.liveDraft, result.game));
+        }
         setError(null);
       } catch (e) {
-        if (!disposed)
+        if (!disposed && !stopped && navigator.onLine)
           setError(
             e instanceof Error && e.name !== "AbortError"
               ? "The live view is unavailable. Reconnecting…"
@@ -109,7 +166,10 @@ export function WatchGame() {
         draftBusy ||
         !currentGame.current ||
         currentGame.current.status !== "active" ||
-        document.visibilityState !== "visible"
+        !!currentGame.current.pendingEnd ||
+        navigator.onLine === false ||
+        document.visibilityState !== "visible" ||
+        !cadence.due()
       )
         return;
       draftBusy = true;
@@ -117,7 +177,7 @@ export function WatchGame() {
       draftRequest = controller;
       try {
         const response = await fetch("/api/watch/draft", {
-          headers: { Authorization: `Bearer ${location.hash.slice(1)}` },
+          headers: { Authorization: `Bearer ${token}` },
           credentials: "omit",
           cache: "no-store",
           signal: AbortSignal.any([
@@ -125,20 +185,10 @@ export function WatchGame() {
             AbortSignal.timeout(6000),
           ]),
         });
+        if (ended(response, controller)) return;
+        if (!response.ok) throw new Error("Draft unavailable");
         const result = await response.json();
         if (disposed || stopped || controller.signal.aborted) return;
-        if (!response.ok) {
-          setDraft(null);
-          if ([401, 404].includes(response.status)) {
-            setGame(null);
-            currentGame.current = null;
-            stopped = true;
-            setError(
-              "This viewing link has expired or was closed. Ask the scorer for a new link.",
-            );
-          }
-          return;
-        }
         if (
           currentGame.current &&
           (result.revision !== currentGame.current.revision ||
@@ -146,8 +196,11 @@ export function WatchGame() {
         ) {
           setDraft(null);
           void load();
-        } else if (currentGame.current)
-          setDraft(currentLiveDraft(result.draft, currentGame.current));
+        } else if (currentGame.current) {
+          const live = currentLiveDraft(result.draft, currentGame.current);
+          cadence.observed(live);
+          setDraft(live);
+        }
       } catch {
         if (!disposed) setDraft(null);
       } finally {
@@ -157,14 +210,31 @@ export function WatchGame() {
     void load();
     const draftTimer = setInterval(() => void loadDraft(), LIVE_DRAFT_POLL_MS);
     const timer = setInterval(() => void load(), 5000);
-    const visible = () => void load();
-    const changed = () => location.reload();
+    const visible = () => {
+      cadence.reset();
+      if (document.visibilityState === "visible") {
+        setDraft((current) =>
+          currentGame.current
+            ? currentLiveDraft(current, currentGame.current)
+            : null,
+        );
+        void load();
+      }
+    };
+    const changed = () => {
+      closeView("Opening viewing link…");
+      location.reload();
+    };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", visible);
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("hashchange", changed);
     return () => {
       disposed = true;
       request?.abort();
       draftRequest?.abort();
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", visible);
       clearInterval(draftTimer);
       clearInterval(timer);
       document.removeEventListener("visibilitychange", visible);
@@ -202,15 +272,13 @@ export function WatchGame() {
           </p>
         )}
         {game ? (
-          <>
-            <TurnCoaching game={game} />
-            <SpectatorGame
-              soundControl={soundControl}
-              game={game}
-              liveDraft={currentLiveDraft(draft, game)}
-              toolsTarget={toolsTarget}
-            />
-          </>
+          <SpectatorGame
+            coaching={game.coaching && <TurnCoaching game={game} />}
+            soundControl={soundControl}
+            game={game}
+            liveDraft={currentLiveDraft(draft, game)}
+            toolsTarget={toolsTarget}
+          />
         ) : (
           !error && <p role="status">Opening the live scoreboard…</p>
         )}

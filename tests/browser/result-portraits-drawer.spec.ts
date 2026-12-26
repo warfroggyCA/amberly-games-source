@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import sharp from "sharp";
+import { createHash } from "node:crypto";
 import { createGame } from "../../src/domain/game";
 import { testLexicon } from "../../src/lib/test-lexicon";
 import { installFixture, fitsWidth } from "./fixtures/crokinole";
@@ -165,4 +166,102 @@ test("tied results include both winners with a crown for a missing portrait", as
   await expect(badge.getByRole("link", { name: "Save image" })).toBeVisible();
   await expect(badge).toContainText("Doug");
   await expect(badge).toContainText("Erin");
+});
+
+test("sharing asks before disconnecting viewers and queues only the verifier", async ({
+  page,
+}) => {
+  const fixture = await resultFixture(page);
+  await expect(page.locator(".result-record-status")).toContainText(
+    "outside competitive records",
+  );
+  await expect(page.getByText(/Development game|Live scoring/)).toHaveCount(0);
+  const operations: Record<string, string>[] = [];
+  await page.route(/\/api\/family(?:\?.*)?$/, (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: fixture.family });
+    operations.push(route.request().postDataJSON().operation);
+    return route.fulfill({ json: {} });
+  });
+  await page.getByRole("button", { name: "Share viewing link" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share this game" });
+  const click = (name: string) =>
+    dialog.getByRole("button", { name, exact: true }).click();
+  await click("Create viewing link");
+  await expect(dialog).toContainText("previous link will lose access");
+  await click("Cancel");
+  expect(operations).toHaveLength(0);
+  await click("Create viewing link");
+  await click("Create new link");
+  const input = dialog.getByRole("textbox");
+  await expect(input).toBeVisible();
+  const token = new URL(await input.inputValue()).hash.slice(1);
+  expect(token).toMatch(/^[a-f0-9]{64}$/);
+  expect(operations).toEqual([
+    {
+      type: "create-watch-link",
+      gameId: "portrait-result",
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+    },
+  ]);
+  await click("Replace link");
+  await click("Cancel");
+  expect(new URL(await input.inputValue()).hash.slice(1)).toEqual(token);
+  await click("Stop sharing");
+  await click("Cancel");
+  expect(operations).toHaveLength(1);
+  await click("Stop sharing");
+  await click("Yes, stop sharing");
+  await expect(dialog).toContainText("Sharing stopped");
+  expect(operations[1]?.type).toEqual("revoke-watch-link");
+  await expect(input).toHaveCount(0);
+});
+
+test("final result shows the winner before the controls and a legible saved board", async ({
+  page,
+}) => {
+  await resultFixture(page);
+  const banner = page.getByRole("region", { name: "Game result" });
+  const scores = page.getByRole("button", { name: "Expand score panel" });
+  await expect(banner).toContainText("Doug wins!");
+  await expect(page.locator(".result-record-status")).toHaveCount(1);
+  await expect(banner).not.toContainText("Preview game");
+  expect((await banner.boundingBox())!.y).toBeLessThan(
+    (await scores.boundingBox())!.y,
+  );
+  await expect(page.getByRole("list", { name: "Final scores" })).toContainText(
+    "126",
+  );
+  await expect(page.getByRole("list", { name: "Final scores" })).toContainText(
+    "197",
+  );
+  const grid = page.getByRole("grid", { name: "Scrabble board, 15 by 15" });
+  await scores.scrollIntoViewIfNeeded();
+  expect(
+    await scores.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const center = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return (
+        button.contains(center) &&
+        Array.from(button.children).every((c) => {
+          const rect = c.getBoundingClientRect();
+          return rect.left >= box.left && rect.right <= box.right;
+        })
+      );
+    }),
+  ).toBe(true);
+  const first = await grid.getByTestId("cell-A1").boundingBox();
+  const second = await grid.getByTestId("cell-B1").boundingBox();
+  expect(second!.x).toBeGreaterThan(first!.x);
+  expect((await grid.boundingBox())!.width).toBeGreaterThanOrEqual(
+    Math.min(page.viewportSize()!.width - 62, 500),
+  );
+  await page.getByRole("button", { name: "Enlarge board" }).click();
+  await expect(page.getByRole("button", { name: "Fit board" })).toBeVisible();
+  expect((await grid.boundingBox())!.width).toBeGreaterThanOrEqual(540);
+  await fitsWidth(page);
+  await page.getByRole("button", { name: "Fit board" }).click();
 });

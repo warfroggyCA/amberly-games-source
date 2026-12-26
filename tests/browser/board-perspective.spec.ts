@@ -7,15 +7,15 @@ import {
 import { testLexicon } from "../../src/lib/test-lexicon";
 import { installFixture, fitsWidth } from "./fixtures/crokinole";
 
-function timedGame() {
+function timedGame(names?: string[]) {
   const now = Date.now();
   const made = createGame({
     id: "perspective-game",
     players: [
-      { id: "doug", name: "Doug", seat: 0 },
-      { id: "erin", name: "Erin", seat: 1 },
-      { id: "nate", name: "Nate", seat: 2 },
-      { id: "cristine", name: "Cristine", seat: 3 },
+      { id: "doug", name: names?.[0] ?? "Doug", seat: 0 },
+      { id: "erin", name: names?.[1] ?? "Erin", seat: 1 },
+      { id: "nate", name: names?.[2] ?? "Nate", seat: 2 },
+      { id: "cristine", name: names?.[3] ?? "Cristine", seat: 3 },
     ],
     firstPlayerId: "doug",
     direction: "clockwise",
@@ -58,6 +58,10 @@ async function fixture(
 ) {
   const fixture = await installFixture(page);
   fixture.family.member.playerId = playerId;
+  for (const player of fixture.family.players) {
+    const seat = game.players.find((p) => p.id === player.id);
+    if (seat) player.name = seat.name;
+  }
   fixture.family.games = [game];
   fixture.family.gameAccess[game.id] = {
     scorerUserId: scorer
@@ -232,7 +236,7 @@ test("signed-in scorer has local arrow navigation and upright letters without ro
   );
   await input.pressSequentially("E");
   await expect(page.getByTestId("cell-G6")).toHaveAccessibleName(
-    "G6 E, 1 points",
+    "G6 E, 1 point",
   );
   await upright(page.getByTestId("cell-G6").locator(".letter-tile"));
   expect(JSON.stringify(game)).toBe(saved);
@@ -289,7 +293,7 @@ test("viewer refresh preserves game while the scorer keeps an unsaved entry", as
     });
     await input.pressSequentially("E");
     await expect(scorer.getByTestId("cell-H7")).toHaveAccessibleName(
-      "H7 E, 1 points",
+      "H7 E, 1 point",
     );
     await expect.poll(() => saves).toBeGreaterThan(0);
     const viewer = await fixture(page, false, "erin", game);
@@ -306,7 +310,7 @@ test("viewer refresh preserves game while the scorer keeps an unsaved entry", as
       page.getByLabel("Current turn elapsed time", { exact: true }),
     ).toBeVisible();
     await expect(scorer.getByTestId("cell-H7")).toHaveAccessibleName(
-      "H7 E, 1 points",
+      "H7 E, 1 point",
     );
     expect(JSON.stringify(viewer.family.games[0])).toBe(viewer.saved);
     releaseSave();
@@ -315,3 +319,273 @@ test("viewer refresh preserves game while the scorer keeps an unsaved entry", as
     await scorer.close();
   }
 });
+test("all tiles, seats and scoring tools stay reachable with both word tools after rotation", async ({
+  page,
+}) => {
+  const game = timedGame();
+  await fixture(page, true, "doug", {
+    ...game,
+    definition: { ...game.definition, wordBuddy: true, coaching: true },
+  });
+  await expect(
+    page.getByRole("button", { name: "Post-turn coaching" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Test words" })).toBeVisible();
+  for (const [width, height, minimum] of [
+    [320, 568, 12],
+    [375, 667, 18],
+    [390, 844, 23],
+    [568, 320, 10],
+    [667, 375, 13],
+    [844, 390, 17],
+    [820, 1180, 32],
+    [1280, 720, 30],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(
+        () =>
+          page.evaluate((minimum) => {
+            const cells = Array.from(
+              document.querySelectorAll<HTMLElement>(".board-grid .square"),
+            );
+            const covered = (el: HTMLElement) => {
+              const rect = el.getBoundingClientRect();
+              return !el.contains(
+                document.elementFromPoint(
+                  rect.left + rect.width / 2,
+                  rect.top + rect.height / 2,
+                ),
+              );
+            };
+            const controls = Array.from(
+              document.querySelectorAll<HTMLElement>(
+                ".site-header button, .turn-actions button, .word-buddy-controls button, .persistent-entry-bar button, .board-seat",
+              ),
+            ).filter((el) => el.getClientRects().length);
+            const bad = controls
+              .filter(covered)
+              .map((el) => el.getAttribute("aria-label") ?? el.className);
+            return {
+              cells: cells.length,
+              blocked: cells.filter(covered).length,
+              small: cells.filter(
+                (el) => el.getBoundingClientRect().width < minimum,
+              ).length,
+              bad,
+            };
+          }, minimum),
+        { message: `table at ${width} x ${height}` },
+      )
+      .toEqual({ cells: 225, blocked: 0, small: 0, bad: [] });
+    await expect(
+      page.getByText("Playing now", { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+  }
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page
+    .getByRole("button", { name: "Enlarge board", exact: true })
+    .click();
+  await expect(page.getByTestId("cell-H8")).toBeInViewport({ ratio: 0.95 });
+  await expect
+    .poll(async () => (await page.getByTestId("cell-H8").boundingBox())!.width)
+    .toBeGreaterThan(36);
+  await page.getByRole("button", { name: "Fit board", exact: true }).click();
+  await expect(page.getByTestId("cell-A1")).toBeInViewport({ ratio: 0.95 });
+  await expect(page.getByTestId("cell-O15")).toBeInViewport({ ratio: 0.95 });
+});
+test("the tile bag, private word check and viewing status are separate at every orientation", async ({
+  page,
+}) => {
+  const game = timedGame();
+  await fixture(page, false, "erin", {
+    ...game,
+    definition: { ...game.definition, wordBuddy: true, coaching: true },
+  });
+  const viewer = page.getByRole("region", { name: "Live game viewer" });
+  await expect(viewer.getByText("Your turn", { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-mode")).toContainText("Word Buddy");
+  const check = viewer.getByRole("button", {
+    name: "Word Buddy · Check a word",
+  });
+  for (const [width, height] of [
+    [320, 568],
+    [568, 320],
+    [844, 390],
+    [820, 1180],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await check.click({ trial: true, timeout: 3500 });
+    await expect(
+      viewer.locator(".is-current .spectator-seat-turn"),
+    ).toBeInViewport({ ratio: 0.95 });
+  }
+  await check.click();
+  await expect(
+    page.getByRole("dialog", { name: "Private word check" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Record turn" })).toHaveCount(
+    0,
+  );
+});
+
+for (const scorer of [true, false]) {
+  test(`long player names stay with their seats and scores for the ${scorer ? "scorer" : "viewer"}`, async ({
+    page,
+  }) => {
+    const names = [
+      "Alexandra Fernández-MacDonald",
+      "Alexandre Fernández-MacDonald",
+      "Willoughby Featherstone-Smith",
+      "Alexander Jacques-Louis Bernard",
+    ];
+    const game = timedGame(names);
+    await fixture(page, scorer, "doug", {
+      ...game,
+      definition: { ...game.definition, wordBuddy: true, coaching: true },
+    });
+    const seat = scorer ? ".board-seat" : ".spectator-seat";
+    const label = scorer
+      ? ".board-seat-summary strong"
+      : ".spectator-seat-name";
+    await expect(page.locator(seat)).toHaveCount(4);
+    for (const [index, name] of names.entries()) {
+      await expect(page.locator(label).filter({ hasText: name })).toHaveText(
+        index === 2 ? name : `${index + 1} · ${name}`,
+      );
+    }
+    for (const [width, height] of [
+      [820, 1180],
+      [568, 320],
+      [667, 375],
+      [320, 568],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(
+          () =>
+            page.locator(seat).evaluateAll((seats, label) => {
+              const footer = document
+                .querySelector(".spectator-selection")
+                ?.getBoundingClientRect();
+              return (
+                seats.every((s) => {
+                  const r = s.getBoundingClientRect();
+                  const n = s.querySelector(label)!.getBoundingClientRect();
+                  return (
+                    n.width >= 32 &&
+                    n.left >= r.left - 1 &&
+                    n.right <= r.right + 1 &&
+                    (!footer ||
+                      r.bottom <= footer.top + 1 ||
+                      r.right <= footer.left + 1)
+                  );
+                }) && document.documentElement.scrollWidth <= innerWidth + 1
+              );
+            }, label),
+          { message: `Names and last play at ${width} × ${height}` },
+        )
+        .toBe(true);
+      if (!scorer) {
+        const feedback = page.locator(".spectator-selection");
+        for (const [id, count] of [
+          ["erin", "No words yet"],
+          ["doug", "1 word"],
+        ]) {
+          const seat = page.locator(
+            `.spectator-seat[data-turn-player="${id}"]`,
+          );
+          const background = () =>
+            seat.evaluate((el) => getComputedStyle(el).backgroundColor);
+          const paper = await background();
+          await seat.locator(".spectator-seat-copy").click();
+          await expect(seat.locator(".spectator-seat-copy")).toHaveAttribute(
+            "aria-pressed",
+            "true",
+          );
+          expect(await background()).toBe(paper);
+          const summary = feedback.locator(":scope > span");
+          await expect(summary).toBeVisible();
+          expect(
+            await summary.evaluate((s) => s.scrollHeight - s.clientHeight),
+          ).toBeLessThanOrEqual(1);
+          await expect(summary).toContainText(count);
+          const clear = feedback.getByRole("button", {
+            name: "Clear",
+            exact: true,
+          });
+          await expect(clear).toBeInViewport({ ratio: 1 });
+          await clear.click();
+        }
+      }
+    }
+    await page
+      .locator(scorer ? ".scores-open-button" : ".spectator-scores-toggle")
+      .filter({ visible: true })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: scorer ? "Score sheet" : "Scores",
+      exact: true,
+    });
+    if (!scorer) {
+      const score = dialog
+        .locator(".spectator-ranking button > b")
+        .filter({ hasText: "10" });
+      await expect(score).toHaveText("10");
+      expect(
+        await score.evaluate((n) => {
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          return range.getClientRects().length;
+        }),
+      ).toBe(1);
+      await dialog.getByText("Rounds and turn history").click();
+    }
+    const table = dialog.getByRole("table", {
+      name: scorer ? "Points scored in each round" : "Round scores",
+      exact: true,
+    });
+    await expect(table).toBeVisible();
+    const headers = table.getByRole("columnheader");
+    const next = dialog.getByRole("button", { name: "Next player column" });
+    const previous = dialog.getByRole("button", {
+      name: "Previous player column",
+    });
+    await expect(previous).toBeDisabled();
+    await table.scrollIntoViewIfNeeded();
+    await expect(previous).toBeInViewport();
+    for (const [index, name] of names.entries()) {
+      const header = headers.filter({ hasText: name });
+      await expect(header).toHaveText(
+        index === 2 ? name : `Seat ${index + 1} · ${name}`,
+      );
+      if (index) await next.click();
+      await expect(header).toBeInViewport({ ratio: 0.95 });
+      const box = (await header.boundingBox())!;
+      const round = (await headers.first().boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(round.x + round.width - 1);
+      expect(box.width).toBeGreaterThan(90);
+    }
+    await expect(next).toBeDisabled();
+    await previous.focus();
+    for (let index = names.length - 1; index > 0; index--) {
+      await expect(previous).toBeEnabled();
+      await previous.press("Enter");
+    }
+    await expect(previous).toBeDisabled();
+    await expect(headers.nth(1)).toBeInViewport({ ratio: 0.95 });
+    expect(
+      await dialog.evaluate((d) => d.scrollWidth - d.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    if (scorer) {
+      const turn = table.getByRole("button", { name: "10", exact: true });
+      await turn.scrollIntoViewIfNeeded();
+      expect((await turn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await turn.click();
+      await expect(
+        page.getByRole("dialog", { name: `Turn 1 · ${names[0]}`, exact: true }),
+      ).toBeVisible();
+    }
+  });
+}

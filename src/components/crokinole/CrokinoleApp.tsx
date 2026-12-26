@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel } from "../../lib/score-labels";
 import { ResultBadge } from "../ResultBadge";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -22,7 +23,8 @@ import { Modal } from "../Modal";
 import { PlayerAvatar } from "../PlayerAvatar";
 import { Disc } from "./Disc";
 import { ColourSettings } from "./ColourSettings";
-import { CrokinoleSetup, SCORING_LABELS } from "./CrokinoleSetup";
+import { CrokinoleSetup } from "./CrokinoleSetup";
+import { SCORING_LABELS, FORMAT_LABELS } from "../../lib/crokinole-labels";
 import "./crokinole.css";
 import { useScoringWakeLock } from "./useScoringWakeLock";
 export type CrokinoleUiDraft = {
@@ -40,11 +42,13 @@ export type CrokinoleAppProps = {
   paletteRevision: number;
   match: CrokinoleGame | null;
   canScore: boolean;
+  reviewKey: string;
   canCreate: boolean;
   canManageEquipment: boolean;
   canPractice: boolean;
   busy: boolean;
   saveStatus?: string;
+  entryIssue?: string | null;
   draft: CrokinoleUiDraft | null;
   onDraftChange: (draft: CrokinoleUiDraft) => void;
   onCreate: (definition: CrokinoleDefinition) => Promise<void>;
@@ -57,11 +61,18 @@ export type CrokinoleAppProps = {
   onHome: () => void;
   onMenu?: () => void;
 };
+type Change =
+  | { kind: "new-game" | "discard" }
+  | { kind: "edit"; round: CrokinoleRound }
+  | { kind: "score"; command: CrokinoleCommand }
+  | { kind: "undo"; last: CrokinoleRound }
+  | { kind: "end_early" | "resume" };
 type Confirmation = {
   title: string;
   message: string;
   action: string;
-  run: () => Promise<void>;
+  change: Change;
+  reviewed: string;
   reasonRequired?: boolean;
 };
 export function CrokinoleApp(props: CrokinoleAppProps) {
@@ -79,10 +90,23 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
   const lock = useRef(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [reason, setReason] = useState("");
-  const reasonRef = useRef("");
+  const changed =
+    confirmation && (!canScore || confirmation.reviewed !== props.reviewKey);
   const matrix = useRef<HTMLDivElement>(null);
   const previousRoundCount = useRef(-1);
-  const pending = working || busy;
+  const needsRecovery = !!props.entryIssue;
+  const pending = working || busy || needsRecovery;
+  // An interrupted command must allow closing the editor to reach recovery.
+  const canDismiss = !working && (!busy || needsRecovery);
+  const entryStatus = needsRecovery ? (
+    <p className="crokinole-error" role="alert">
+      {props.entryIssue}
+    </p>
+  ) : props.saveStatus ? (
+    <span className="crokinole-save-status" role="status">
+      {props.saveStatus}
+    </span>
+  ) : null;
   const participants = match?.definition.participants ?? [];
   const editing = match?.rounds.find((r) => r.id === draft?.editingRoundId);
   const values = Object.fromEntries(
@@ -107,6 +131,16 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
     valid && match
       ? calculateRoundAwards(match.definition.scoringMode, entries)
       : null;
+  const allZero = valid && entries.every((e) => e.rawScore === 0);
+  let correction: ReturnType<typeof previewCrokinoleCorrection> | undefined;
+  let projectionError = "";
+  if (entryOpen && editing && match && valid) {
+    try {
+      correction = previewCrokinoleCorrection(match, editing.id, entries);
+    } catch (e) {
+      projectionError = e instanceof Error ? e.message : "Check these scores.";
+    }
+  }
   const maximum = match ? Math.max(...Object.values(match.totals)) : 0;
   const leaders = match
     ? participants.filter((p) => match.totals[p.id] === maximum)
@@ -149,10 +183,64 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
       setWorking(false);
     }
   }
-  function confirm(value: Confirmation) {
+  function confirm(value: Omit<Confirmation, "reviewed">) {
     setReason("");
-    reasonRef.current = "";
-    setConfirmation(value);
+    setError("");
+    setConfirmation({ ...value, reviewed: props.reviewKey });
+  }
+  async function submitScore(command: CrokinoleCommand) {
+    await onCommand(command);
+    setEntryOpen(false);
+    requestAnimationFrame(() =>
+      window.scrollTo({ top: 0, behavior: "instant" }),
+    );
+  }
+  async function applyChange(change: Change) {
+    if (!match || changed || pending || !canScore) return;
+    const explanation = reason.trim();
+    switch (change.kind) {
+      case "new-game":
+        return props.onNewGame();
+      case "discard":
+        onDraftChange({ values: {}, editingRoundId: null });
+        setEntryOpen(false);
+        return;
+      case "edit":
+        return beginEdit(change.round);
+      case "score":
+        return submitScore(
+          change.command.type === "correct_round_v2" &&
+            match.status !== "active"
+            ? { ...change.command, reason: explanation }
+            : change.command,
+        );
+      case "undo":
+        await onCommand({
+          id: crypto.randomUUID(),
+          type: "undo_round_v2",
+          expectedRevision: match.revision,
+          ...(match.status !== "active" ? { reason: explanation } : {}),
+        });
+        onDraftChange({
+          values: Object.fromEntries(
+            change.last.entries.map((e) => [
+              e.participantId,
+              String(e.rawScore),
+            ]),
+          ),
+          editingRoundId: null,
+        });
+        setEntryOpen(match.status !== "ended_early");
+        return;
+      case "end_early":
+      case "resume":
+        return onCommand({
+          id: crypto.randomUUID(),
+          type: change.kind,
+          expectedRevision: match.revision,
+          reason: explanation,
+        });
+    }
   }
   function change(id: string, value: string) {
     onDraftChange({
@@ -161,13 +249,9 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
     });
   }
   function openNew() {
-    if (draft?.editingRoundId) {
-      setEntryOpen(true);
-      return;
-    }
     setEntryOpen(true);
   }
-  function recordNoScore() {
+  function recordNoScore(fromEntry = false) {
     if (!match || match.status !== "active" || pending) return;
     const command: CrokinoleCommand = {
       id: crypto.randomUUID(),
@@ -183,34 +267,29 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
         match.definition.scoringMode === "nca_match_points"
           ? "NCA scoring awards one match point to each side for this tied round."
           : "Match scores stay unchanged.",
-        draft?.editingRoundId ||
-        Object.values(draft?.values ?? {}).some((v) => v !== "")
+        !fromEntry &&
+        (draft?.editingRoundId ||
+          Object.values(draft?.values ?? {}).some((v) => v !== ""))
           ? "This discards your unfinished entry or correction."
           : "",
       ]
         .filter(Boolean)
         .join(" "),
       action: "No Score",
-      run: async () => {
-        await onCommand(command);
-        setEntryOpen(false);
-        requestAnimationFrame(() =>
-          window.scrollTo({ top: 0, behavior: "instant" }),
-        );
-      },
+      change: { kind: "score", command },
     });
   }
+  function beginEdit(round: CrokinoleRound) {
+    onDraftChange({
+      values: Object.fromEntries(
+        round.entries.map((e) => [e.participantId, String(e.rawScore)]),
+      ),
+      editingRoundId: round.id,
+    });
+    setDetails(null);
+    setEntryOpen(true);
+  }
   function edit(round: CrokinoleRound) {
-    const begin = () => {
-      onDraftChange({
-        values: Object.fromEntries(
-          round.entries.map((e) => [e.participantId, String(e.rawScore)]),
-        ),
-        editingRoundId: round.id,
-      });
-      setDetails(null);
-      setEntryOpen(true);
-    };
     if (
       Object.values(draft?.values ?? {}).some((v) => v !== "") &&
       draft?.editingRoundId !== round.id
@@ -220,61 +299,56 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
         message:
           "There is an unfinished score entry. Opening this round for editing replaces that draft. Saved rounds are unchanged.",
         action: "Replace draft",
-        run: async () => begin(),
+        change: { kind: "edit", round },
       });
-    } else begin();
+    } else beginEdit(round);
   }
   async function saveRound() {
     if (!match || !valid || pending) return;
     setError("");
-    let excluded: string[] = [];
-    try {
-      if (editing)
-        excluded = previewCrokinoleCorrection(
-          match,
-          editing.id,
-          entries,
-        ).excludedRoundIds;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Check these scores.");
+    if (!editing && allZero) {
+      recordNoScore(true);
       return;
     }
+    if (projectionError) {
+      setError(projectionError);
+      return;
+    }
+    const excluded = correction?.excludedRoundIds ?? [];
     const high = entries.some((e) => e.rawScore > CROKINOLE_HIGH_SCORE);
     const ended = match.status !== "active";
-    const submit = async () => {
-      const command: CrokinoleCommand = editing
-        ? {
-            id: crypto.randomUUID(),
-            expectedRevision: match.revision,
-            type: "correct_round_v2",
-            roundId: editing.id,
-            entries,
-            excludedRoundIds: excluded,
-            acknowledgedHighScores: high,
-            ...(ended ? { reason: reasonRef.current.trim() } : {}),
-          }
-        : {
-            id: crypto.randomUUID(),
-            expectedRevision: match.revision,
-            type: "record_round",
-            roundId: crypto.randomUUID(),
-            entries,
-            acknowledgedHighScores: high,
-          };
-      await onCommand(command);
-      setEntryOpen(false);
-      requestAnimationFrame(() =>
-        window.scrollTo({ top: 0, behavior: "instant" }),
-      );
-    };
-    if (high || excluded.length || ended) {
+    const command: CrokinoleCommand = editing
+      ? {
+          id: crypto.randomUUID(),
+          expectedRevision: match.revision,
+          type: "correct_round_v2",
+          roundId: editing.id,
+          entries,
+          excludedRoundIds: excluded,
+          acknowledgedHighScores: high,
+        }
+      : {
+          id: crypto.randomUUID(),
+          expectedRevision: match.revision,
+          type: "record_round",
+          roundId: crypto.randomUUID(),
+          entries,
+          acknowledgedHighScores: high,
+        };
+
+    if (high || excluded.length || ended || allZero) {
       confirm({
         title: ended
           ? "Amend this result?"
           : excluded.length
             ? "This changes when the match ends"
-            : "Check the round total",
+            : allZero
+              ? `Save zero totals for Round ${editing?.number}?`
+              : "Check the round total",
         message: [
+          allZero
+            ? `Save zero totals for every side.${match.definition.scoringMode === "nca_match_points" ? " Each side gets one match point for a tie." : ""}`
+            : "",
           high
             ? `A round total exceeds ${CROKINOLE_HIGH_SCORE}. Keep it if that matches your pieces and rules.`
             : "",
@@ -291,11 +365,11 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
           .join(" "),
         action: editing ? "Save correction" : "Keep and save",
         reasonRequired: ended,
-        run: submit,
+        change: { kind: "score", command },
       });
     } else
       await run(
-        submit,
+        () => submitScore(command),
         editing ? "Round corrected. All totals recalculated." : "Round saved.",
       );
   }
@@ -308,23 +382,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
       message: `The last round will stop contributing to the match, and its values will reopen for correction.${hasDraft ? " This replaces your unfinished entry." : ""} Original entries remain in history.${match.status === "ended_early" ? " The match will remain ended early until you choose Resume match." : ""}`,
       action: "Undo round",
       reasonRequired: match.status !== "active",
-      run: async () => {
-        await onCommand({
-          id: crypto.randomUUID(),
-          expectedRevision: match.revision,
-          type: "undo_round_v2",
-          ...(match.status !== "active"
-            ? { reason: reasonRef.current.trim() }
-            : {}),
-        });
-        onDraftChange({
-          values: Object.fromEntries(
-            last.entries.map((e) => [e.participantId, String(e.rawScore)]),
-          ),
-          editingRoundId: null,
-        });
-        setEntryOpen(match.status !== "ended_early");
-      },
+      change: { kind: "undo", last },
     });
   }
   function participantName(p: CrokinoleDefinition["participants"][number]) {
@@ -429,7 +487,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                   message:
                     "This match stays in your history. Any unfinished match can be resumed later.",
                   action: "New game",
-                  run: async () => props.onNewGame(),
+                  change: { kind: "new-game" },
                 })
               }
             >
@@ -450,11 +508,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
           <div className="crokinole-match-heading">
             <div>
               <span className="eyebrow">
-                {match.definition.format === "free_for_all"
-                  ? "Family Free-for-All"
-                  : match.definition.format === "doubles"
-                    ? "Doubles"
-                    : "Singles"}
+                {FORMAT_LABELS[match.definition.format]}
                 {match.definition.mode === "practice" ? " · Private test" : ""}
               </span>
               <h1>Crokinole</h1>
@@ -464,7 +518,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
               {SCORING_LABELS[match.definition.scoringMode]} ·{" "}
               {match.definition.endCondition.type === "target"
                 ? `First to ${match.definition.endCondition.target}`
-                : `${match.definition.endCondition.rounds} rounds`}
+                : `${countLabel(match.definition.endCondition.rounds, "round")}`}
             </p>
           </div>
           <ResultBadge
@@ -482,7 +536,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                     note:
                       match.definition.mode === "practice"
                         ? "Practice game"
-                        : `${match.rounds.length} ${match.rounds.length === 1 ? "round" : "rounds"} played`,
+                        : `${countLabel(match.rounds.length, "round")} played`,
                   }
                 : null
             }
@@ -501,7 +555,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                     : `${participants.find((p) => p.id === match.result!.winnerIds[0])!.name} wins`
                   : "Saved where you left it"}
               </h2>
-              <p>{match.rounds.length} rounds played</p>
+              <p>{countLabel(match.rounds.length, "round")} played</p>
               {canScore && match.rounds.length > 0 && (
                 <button
                   className="button light"
@@ -653,7 +707,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                         {match.rounds.map((r) => (
                           <td key={r.id}>
                             <button
-                              aria-label={`${p.name}, round ${r.number}, ${r.awards[p.id]} points. Review round.`}
+                              aria-label={`${p.name}, round ${r.number}, ${pointsLabel(r.awards[p.id])}. Review round.`}
                               onClick={() => setDetails(r)}
                             >
                               {r.awards[p.id]}
@@ -716,7 +770,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                   <button
                     className="button light"
                     disabled={pending}
-                    onClick={recordNoScore}
+                    onClick={() => recordNoScore()}
                   >
                     No Score
                   </button>
@@ -733,13 +787,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                         "Continue from the saved scores. If corrected scores already meet the finish condition, the match will complete with those results.",
                       action: "Resume match",
                       reasonRequired: true,
-                      run: () =>
-                        onCommand({
-                          id: crypto.randomUUID(),
-                          expectedRevision: match.revision,
-                          type: "resume",
-                          reason: reasonRef.current.trim(),
-                        }),
+                      change: { kind: "resume" },
                     })
                   }
                 >
@@ -767,13 +815,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                           "The current scores will be retained without declaring a winner. Unsaved round entries are not included.",
                         action: "End early",
                         reasonRequired: true,
-                        run: () =>
-                          onCommand({
-                            id: crypto.randomUUID(),
-                            expectedRevision: match.revision,
-                            type: "end_early",
-                            reason: reasonRef.current.trim(),
-                          }),
+                        change: { kind: "end_early" },
                       })
                     }
                   >
@@ -821,7 +863,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                 }{" "}
                 {match.definition.scoringMode === "net_winner_only"
                   ? "net points"
-                  : `raw → ${details.awards[p.id]} points`}{" "}
+                  : `raw → ${pointsLabel(details.awards[p.id])}`}{" "}
                 · total {details.totals[p.id]}
               </span>
             </div>
@@ -847,11 +889,13 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
               : `Round ${match.rounds.length + 1}`
           }
           onClose={() => {
-            if (!pending) setEntryOpen(false);
+            if (canDismiss) setEntryOpen(false);
           }}
+          dismissible={canDismiss}
           className="crokinole-dialog crokinole-entry-dialog"
         >
           <div className="crokinole-entry-body">
+            {entryStatus}
             <p className="crokinole-subtitle">
               {match.definition.scoringMode === "net_winner_only"
                 ? "Enter only the winner’s net points after cancelling pieces on the board. Everyone else stays at zero. For a tie, save all zeros."
@@ -870,7 +914,18 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                     {participantAvatar(p)}
                     <strong>{participantName(p)}</strong>
                   </div>
-                  <p>Match total: {match.totals[p.id]}</p>
+                  <p className="round-projection">
+                    Match total: {match.totals[p.id]}
+                    {awards && (!editing || correction) && (
+                      <strong>
+                        {" "}
+                        →{" "}
+                        {correction
+                          ? correction.totals[p.id]
+                          : match.totals[p.id] + awards[p.id]}
+                      </strong>
+                    )}
+                  </p>
                   <div className="crokinole-stepper">
                     <button
                       className="button light"
@@ -916,22 +971,30 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                 </section>
               ))}
             </div>
-            {awards && (
-              <div className="crokinole-preview">
+            {awards && (!editing || correction) && (
+              <div className="crokinole-preview" role="status">
                 <strong>
-                  Provisional {editing ? "round points" : "score update"}
+                  {editing ? "Change to match total" : "Round points"}
                 </strong>
-                {participants.map((p) => (
-                  <p key={p.id}>
-                    <span>{participantName(p)}</span>
-                    <strong>
-                      +{awards[p.id]}
-                      {!editing
-                        ? ` → ${match.totals[p.id] + awards[p.id]}`
-                        : ""}
-                    </strong>
-                  </p>
-                ))}
+                {participants.map((p) => {
+                  const delta = correction
+                    ? correction.totals[p.id] - match.totals[p.id]
+                    : awards[p.id];
+                  return (
+                    <p key={p.id}>
+                      <span>{participantName(p)}</span>
+                      <strong>
+                        {delta > 0 ? "+" : ""}
+                        {delta}
+                      </strong>
+                    </p>
+                  );
+                })}
+                {!!correction?.excludedRoundIds.length && (
+                  <small>
+                    These totals exclude rounds after the new finish.
+                  </small>
+                )}
               </div>
             )}
             {!valid &&
@@ -954,14 +1017,18 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
               disabled={!valid || pending}
               onClick={() => void saveRound()}
             >
-              {pending ? "Saving…" : editing ? "Save correction" : "Save round"}
+              {pending && !needsRecovery
+                ? "Saving…"
+                : editing
+                  ? "Save correction"
+                  : "Save round"}
             </button>
             <button
               className="button light"
-              disabled={pending}
+              disabled={!canDismiss}
               onClick={() => setEntryOpen(false)}
             >
-              Keep draft & close
+              {needsRecovery ? "Close to review" : "Keep draft & close"}
             </button>
             <button
               className="text-button"
@@ -972,10 +1039,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                   message:
                     "Only these unsaved entries will be cleared. Saved rounds stay unchanged.",
                   action: "Discard entry",
-                  run: async () => {
-                    onDraftChange({ values: {}, editingRoundId: null });
-                    setEntryOpen(false);
-                  },
+                  change: { kind: "discard" },
                 })
               }
             >
@@ -987,13 +1051,22 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
       {confirmation && (
         <Modal
           title={confirmation.title}
+          dismissible={canDismiss}
           onClose={() => {
-            if (!pending) setConfirmation(null);
+            if (canDismiss) setConfirmation(null);
           }}
           className="crokinole-dialog"
         >
-          <p className="crokinole-subtitle">{confirmation.message}</p>
-          {confirmation.reasonRequired && (
+          {needsRecovery && entryStatus}
+          {changed && !working ? (
+            <p className="crokinole-error" role="alert">
+              The scores, scorer or entry changed. Review the latest scores
+              before trying again.
+            </p>
+          ) : (
+            <p className="crokinole-subtitle">{confirmation.message}</p>
+          )}
+          {!changed && confirmation.reasonRequired && (
             <label className="crokinole-field">
               Reason
               <textarea
@@ -1002,7 +1075,6 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                 value={reason}
                 onChange={(e) => {
                   setReason(e.target.value);
-                  reasonRef.current = e.target.value;
                 }}
               />
             </label>
@@ -1015,7 +1087,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
           <div className="crokinole-actions">
             <button
               className="button light"
-              disabled={pending}
+              disabled={!canDismiss}
               onClick={() => setConfirmation(null)}
             >
               Cancel
@@ -1023,11 +1095,18 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
             <button
               className="button primary"
               disabled={
-                pending || (confirmation.reasonRequired && !reason.trim())
+                pending ||
+                !!changed ||
+                (confirmation.reasonRequired && !reason.trim())
               }
-              onClick={() => void run(confirmation.run, "Change saved.")}
+              onClick={() =>
+                void run(
+                  () => applyChange(confirmation.change),
+                  "Change saved.",
+                )
+              }
             >
-              {pending ? "Saving…" : confirmation.action}
+              {pending && !needsRecovery ? "Saving…" : confirmation.action}
             </button>
           </div>
         </Modal>

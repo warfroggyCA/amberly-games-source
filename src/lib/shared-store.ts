@@ -90,7 +90,9 @@ export async function familyRequest<T>(
   } catch (error) {
     if (error instanceof FamilyRequestError) throw error;
     throw new FamilyRequestError(
-      "The connection was interrupted. Your entry is retained; retry the saved action before recording anything else.",
+      body === undefined || path !== "/api/family"
+        ? "The connection was interrupted. Please try again."
+        : "The connection was interrupted. Your entry is kept. Retrying won’t duplicate it.",
       0,
     );
   } finally {
@@ -99,7 +101,22 @@ export async function familyRequest<T>(
 }
 function download(value: unknown, filename: string) {
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
+    new Blob(
+      [
+        JSON.stringify(
+          value,
+          function (key, item) {
+            // A legacy pending link may contain its live bearer. Keep the
+            // retry request intact on this device, never in a portable export.
+            return key === "token" && this?.type === "create-watch-link"
+              ? "[private viewing link removed]"
+              : item;
+          },
+          2,
+        ),
+      ],
+      { type: "application/json" },
+    ),
   );
   const link = document.createElement("a");
   link.href = url;
@@ -720,7 +737,11 @@ const initial: ScorerSnapshot = freeze({
 export type SharedScorerStore = ScorerStore & {
   openGame: (gameId: string) => Promise<void>;
   administer: (operation: SharedOperation) => Promise<void>;
-  takeOver: (gameId: string, reason: string) => Promise<void>;
+  takeOver: (
+    gameId: string,
+    reason: string,
+    reviewedGeneration: number,
+  ) => Promise<void>;
   close: () => void;
   exportWorkspace: () => void;
 };
@@ -760,7 +781,9 @@ export function createSharedStore(userId: string): SharedScorerStore {
     message: string,
     denied = false,
     scoringElsewhere = false,
+    accessIssue?: ScorerSnapshot["accessIssue"],
   ) => {
+    if (retired) return;
     retired = true;
     refreshCache = undefined;
     accessLost ||= denied;
@@ -777,13 +800,24 @@ export function createSharedStore(userId: string): SharedScorerStore {
       pending: 0,
       unresolved: !!workspace.pending,
       scoringElsewhere,
+      accessIssue,
+      recoverableEntry: !accessLost && recoveryValue !== undefined,
       error: message,
     });
+  };
+  const denyAccess = (error: FamilyRequestError) => {
+    const issue =
+      error.status === 401
+        ? "session"
+        : error.code === "NOT_A_MEMBER" && !familyId
+          ? "invitation"
+          : "removed";
+    disconnect(error.message, true, false, issue);
   };
   const displaced = () => {
     if (!retired)
       disconnect(
-        "Scoring moved to another tab. Your saved letters and any unfinished save are available there.",
+        "Scoring moved to another tab. Check your draft there before you save.",
         false,
         true,
       );
@@ -808,7 +842,7 @@ export function createSharedStore(userId: string): SharedScorerStore {
         [401, 403].includes(error.status) &&
         error.code !== "PERMISSION_DENIED"
       )
-        disconnect(error.message, true);
+        denyAccess(error);
       throw error;
     }
   }
@@ -878,7 +912,7 @@ export function createSharedStore(userId: string): SharedScorerStore {
         [401, 403].includes(error.status) &&
         error.code !== "PERMISSION_DENIED"
       )
-        disconnect(error.message, true);
+        denyAccess(error);
       throw error;
     }
   }
@@ -1031,6 +1065,7 @@ export function createSharedStore(userId: string): SharedScorerStore {
       // Draft conflicts belong to a game, not the whole family workspace.
       // Pending acknowledgements still lock writes until their outcome is known.
       status: "ready",
+      refreshError: null,
       draftConflicts,
       shared: meta,
       data: {
@@ -1477,10 +1512,10 @@ export function createSharedStore(userId: string): SharedScorerStore {
         if (!retired)
           publish({
             ...snapshot,
-            error:
-              error instanceof Error
-                ? error.message
-                : "Shared history could not be refreshed.",
+            refreshError:
+              error instanceof FamilyRequestError && error.status === 0
+                ? "The connection was interrupted. Showing the last shared update. Reconnecting…"
+                : "Shared history couldn’t refresh. Showing the last update. Reconnecting…",
           });
         throw error;
       }
@@ -1668,19 +1703,31 @@ export function createSharedStore(userId: string): SharedScorerStore {
           );
         await save({ ...workspace, pending });
         await send(workspace.pending!);
-        install(await sharedRequest("/api/family"), true, true);
+        // A link acknowledgement changes no fields in SharedState. A second,
+        // failed read here used to hide an already committed link.
+        if (
+          operation.type !== "create-watch-link" &&
+          operation.type !== "revoke-watch-link"
+        )
+          install(await sharedRequest("/api/family"), true, true);
       }),
-    takeOver: (gameId, reason) => {
+    takeOver: (gameId, reason, reviewedGeneration) => {
       const access = snapshot.shared?.gameAccess[gameId];
       if (!access)
         return Promise.reject(
           new Error("Refresh this game before taking over scoring."),
         );
+      if (access.generation !== reviewedGeneration)
+        return Promise.reject(
+          new Error(
+            "Scoring changed while you were deciding. Review the current scorer and try again.",
+          ),
+        );
       return store.administer({
         type: "take-over-scoring",
         gameId,
         deviceId,
-        expectedGeneration: access.generation,
+        expectedGeneration: reviewedGeneration,
         reason,
       });
     },

@@ -1,5 +1,7 @@
 .turn-coaching {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   gap: 1rem;
   max-width: 100%;
 }
@@ -21,9 +23,10 @@
   min-height: 44px;
 }
 .coaching-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.6rem), 1fr));
+  scroll-margin-block-start: 1rem;
+  gap: 10px;
 }
 .coaching-options [aria-pressed="true"] {
   outline: 3px solid var(--theme-focus, #587b62);
@@ -62,6 +65,9 @@
   outline: 2px solid var(--theme-focus, #356a4a);
   outline-offset: -2px;
 }
+.coach-short {
+  display: none;
+}
 .coaching-launch {
   min-height: 44px;
 }
@@ -72,4 +78,21 @@
 }
 .coaching-options button {
   text-transform: capitalize;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.2;
+  font-size: 0.925rem;
+  padding: 9px 6px;
+}
+.coaching-options button small {
+  text-transform: none;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.turn-coaching [role="alert"] {
+  padding: 0.5rem;
+  color: var(--danger, #8f2325);
+  scroll-margin-block: 0.8rem;
 }

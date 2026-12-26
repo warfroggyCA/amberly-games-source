@@ -204,6 +204,41 @@ describe("request-scoped family authentication", () => {
     assertPrivate(response);
   });
 
+  it("distinguishes a page closing during sign-in verification from a provider outage", async () => {
+    const disconnected = new AbortController();
+    const failure = {
+      data: { user: null },
+      error: { status: 0, message: "provider detail" },
+    };
+    provider.getUser.mockImplementationOnce(async () => {
+      disconnected.abort();
+      return failure;
+    });
+    const closed = await session(
+      new Request(origin, { signal: disconnected.signal }),
+    );
+    expect(closed.status).toBe(499);
+    expect(closed.headers.has("X-Incident-Id")).toBe(false);
+    expect(await closed.text()).not.toContain("provider detail");
+    assertPrivate(closed);
+
+    provider.getUser.mockResolvedValueOnce(failure);
+    const unavailable = await session(new Request(origin));
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.headers.get("X-Incident-Id")).toBeTruthy();
+    assertPrivate(unavailable);
+
+    provider.getUser.mockResolvedValueOnce({
+      ...failure,
+      error: { ...failure.error, status: 500 },
+    });
+    const failed = await session(
+      new Request(origin, { signal: disconnected.signal }),
+    );
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("X-Incident-Id")).toBeTruthy();
+  });
+
   it("has a total provider deadline, even when the provider never resolves", async () => {
     vi.useFakeTimers();
     provider.getUser.mockImplementation(() => new Promise(() => {}));

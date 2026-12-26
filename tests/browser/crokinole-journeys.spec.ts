@@ -192,6 +192,21 @@ test("shared hub opens history, existing people and equipment without replacing 
   await expect(
     page.getByRole("heading", { name: "What are we playing?", exact: true }),
   ).toBeVisible();
+  const shortcut = page
+    .getByRole("region", { name: "Crokinole", exact: true })
+    .getByRole("button", { name: "Resume game", exact: true });
+  await expect(shortcut).toHaveAccessibleDescription(
+    /Doug vs Erin.*No rounds yet.*Cumulative Round Totals/i,
+  );
+  const recent = page
+    .locator(".hub-recent-game")
+    .filter({ hasText: "Doug vs Erin" });
+  await expect(recent.locator("time")).toHaveAttribute(
+    "datetime",
+    fixture.game().definition.createdAt,
+  );
+  await expect(recent).toContainText("No rounds yet");
+  await fitsWidth(page);
   await page.screenshot({
     path: testInfo.outputPath("amberly-games-hub.png"),
     fullPage: false,
@@ -435,4 +450,87 @@ test("paused Crokinole keeps saved matches readable and disables direct-route wr
     page.getByRole("button", { name: "Start game", exact: true }),
   ).toBeDisabled();
   expect(fixture.shared.games).toHaveLength(1);
+});
+
+test("interrupted entry lets the scorer exit, retry the same draft and continue", async ({
+  page,
+}) => {
+  await installFixture(page);
+  await page.goto("/family/crokinole/new");
+  await page.getByRole("button", { name: "Start game", exact: true }).click();
+  await page.getByRole("button", { name: "Add Round 1", exact: true }).click();
+  const attempts: string[] = [];
+  await page.route("**/api/family/crokinole*", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const command = request.postDataJSON();
+      if (command.operation.type === "save-draft") {
+        attempts.push(command.requestId);
+        if (attempts.length === 1) return route.abort();
+      }
+    }
+    await route.fallback();
+  });
+  const score = page.getByLabel("Doug round total", { exact: true });
+  await score.fill("65");
+  const close = page.getByRole("button", {
+    name: "Close to review",
+    exact: true,
+  });
+  await expect(close).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save round", exact: true }),
+  ).toBeDisabled();
+  await close.click();
+  await page
+    .getByRole("button", { name: "Retry saved action", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Continue entry", exact: true })
+    .click();
+  await expect(score).toHaveValue("65");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toBeTruthy();
+  expect(attempts[1]).toBe(attempts[0]);
+});
+
+test("reopening an interrupted background entry confirms the same draft without recording a round", async ({
+  page,
+}) => {
+  const fixture = await installFixture(page);
+  await page.goto("/family/crokinole/new");
+  await page.getByRole("button", { name: "Start game", exact: true }).click();
+  await page.getByRole("button", { name: "Add Round 1", exact: true }).click();
+  const attempts: unknown[] = [];
+  await page.route("**/api/family/crokinole*", async (route) => {
+    const r = route.request();
+    if (r.method() === "POST") {
+      attempts.push(r.postDataJSON());
+      if (attempts.length === 1) return route.abort();
+    }
+    await route.fallback();
+  });
+  const score = page.getByLabel("Doug round total", { exact: true });
+  await score.fill("65");
+  await expect(
+    page.getByRole("button", { name: "Close to review", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  const resume = page.getByRole("button", {
+    name: "Continue entry",
+    exact: true,
+  });
+  await expect(resume).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Retry saved action" }),
+  ).toHaveCount(0);
+  await resume.click();
+  await expect(score).toHaveValue("65");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toMatchObject({
+    requestId: expect.any(String),
+    operation: { type: "save-draft", values: { doug: "65" } },
+  });
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(fixture.game().rounds).toHaveLength(0);
 });

@@ -131,7 +131,10 @@ test("shared-history loading and connection recovery use the same welcome surfac
     await pendingLoad;
     return route.fulfill({
       status: 403,
-      json: { error: "Accept your Amberly invitation to open shared games." },
+      json: {
+        error: "Accept your Amberly invitation to open shared games.",
+        code: "NOT_A_MEMBER",
+      },
     });
   });
   await page.goto("/family");
@@ -142,20 +145,121 @@ test("shared-history loading and connection recovery use the same welcome surfac
   await fitsPhoneWidth(page);
   finishLoad();
   await expect(
-    page.getByRole("heading", { name: "Amberly access" }),
+    page.getByRole("heading", { name: "Join the family" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Accept family invitation" }),
   ).toBeEnabled();
   await expect(
     page.getByRole("button", { name: "Retry connection" }),
-  ).toBeEnabled();
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Export retained entry" }),
-  ).toBeEnabled();
+  ).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   await fitsPhoneWidth(page);
   await page.screenshot({
     path: testInfo.outputPath("welcome-recovery.png"),
     fullPage: true,
   });
+});
+
+for (const [status, action] of [
+  [503, "Retry connection"],
+  [401, "Check sign-in"],
+  [403, "Check access"],
+] as const)
+  test(
+    "a " +
+      status +
+      " with no invitation code never offers to join or export an empty workspace",
+    async ({ page }) => {
+      await page.route("**/api/auth/session", (route) =>
+        route.fulfill({
+          json: {
+            configured: true,
+            signInMethod: "google",
+            user: {
+              id: "11111111-1111-4111-8111-111111111111",
+              email: "player@example.test",
+            },
+          },
+        }),
+      );
+      await page.route(/\/api\/family(?:\?.*)?$/, (route) =>
+        route.fulfill({ status, body: "" }),
+      );
+      await page.goto("/family");
+      await expect(page.getByRole("button", { name: action })).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: /Accept family invitation|Export retained/,
+        }),
+      ).toHaveCount(0);
+      await expect(page.getByRole("main").getByRole("alert")).toHaveCount(1);
+    },
+  );
+test("the homepage clearly separates family games and local previews", async ({
+  page,
+}) => {
+  await page.route("**/api/auth/session", (route) =>
+    route.fulfill({
+      json: { configured: true, signInMethod: "google", user: null },
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: /New preview game/ }),
+  ).toBeVisible();
+  const family = page.getByRole("link", { name: "Open family games" });
+  await expect(family).toBeInViewport();
+  await family.click();
+  await expect(
+    page.getByRole("button", { name: "Continue with Google" }),
+  ).toBeVisible();
+  await expect(page.getByText(/estimated active time/)).toBeVisible();
+});
+
+test("a stalled Google handoff releases sign-in without automatically starting it twice", async ({
+  page,
+}) => {
+  let starts = 0;
+  await page.clock.install();
+  await page.route("**/api/auth/session", (route) =>
+    route.fulfill({
+      json: { configured: true, user: null, signInMethod: "google" },
+    }),
+  );
+  await page.route("**/api/auth/google", (route) => {
+    starts++;
+    return starts === 1
+      ? route.fulfill({
+          json: { url: new URL("/mock-handoff", page.url()).href },
+        })
+      : route.fulfill({
+          status: 503,
+          json: { error: "Please try again later." },
+        });
+  });
+  // A no-content navigation leaves the same document open without a pageshow event.
+  await page.route("**/mock-handoff", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await page.goto("/family");
+  const google = page.getByRole("button", { name: "Continue with Google" });
+  const handoff = page.waitForResponse("**/mock-handoff");
+  await google.click({ noWaitAfter: true });
+  await handoff;
+  await expect(
+    page.getByRole("button", { name: "Opening Google…" }),
+  ).toBeDisabled();
+  await page.clock.fastForward(26_000);
+  await expect(google).toBeEnabled({ timeout: 2500 });
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Google hasn’t opened" }),
+  ).toBeVisible();
+  expect(starts).toBe(1);
+  await google.click();
+  await expect(page.getByText("Please try again later.")).toBeVisible();
+  expect(starts).toBe(2);
 });

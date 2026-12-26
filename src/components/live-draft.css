@@ -19,6 +19,9 @@
 }
 .spectator-live-score > span strong {
   display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 14px;
 }
 .spectator-live-score > span small {

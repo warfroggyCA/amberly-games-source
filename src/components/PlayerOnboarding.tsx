@@ -35,8 +35,8 @@ export function PlayerOnboarding({
     <FamilyWelcome title="Set up your player profile" profile>
       <p>
         {linked
-          ? `Your invitation is connected to ${linked.name}. Your existing games stay with this profile.`
-          : "One player profile for every Amberly game. Already on the player list? Ask your superadmin to link your existing player before creating another."}
+          ? `We’ve linked your invitation to ${linked.name}. Your game history stays with you.`
+          : "Already on the player list? Ask a family superadmin to link your name before creating another profile."}
       </p>
       {state.unresolved ? (
         <div role="status">

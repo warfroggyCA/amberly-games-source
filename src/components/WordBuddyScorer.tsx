@@ -7,23 +7,39 @@ import { WordBuddy } from "./WordBuddy";
 import type { Draft } from "../lib/preview-store";
 import { wordBuddyAvailable } from "../lib/word-buddy-availability";
 
+type BoardMode =
+  | { kind: "scoring" | "parked" }
+  | { kind: "testing"; draft?: Draft }
+  | { kind: "confirm"; draft: Draft };
+
 /** A private editor never receives a persistence, recording, or publishing callback. */
 export function WordBuddyScorer({
   onHold,
   initiallyParked = false,
+  sharedGame = false,
+  scoringDraftPending = false,
   onPromote,
   ...props
 }: ComponentProps<typeof BoardEditor> & {
   initiallyParked?: boolean;
+  sharedGame?: boolean;
+  scoringDraftPending?: boolean;
   onHold: (hold: boolean) => void;
   onPromote: (draft: Draft) => Promise<boolean>;
 }) {
   const [help, setHelp] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [parked, setParked] = useState(initiallyParked);
-  const [draft, setDraft] = useState<Draft>();
+  const [mode, setMode] = useState<BoardMode>(
+    initiallyParked && props.game.status !== "finalized"
+      ? { kind: "parked" }
+      : { kind: "scoring" },
+  );
+  const testing = mode.kind === "testing" || mode.kind === "confirm";
+  const parked = mode.kind === "parked";
   const [recording, setRecording] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+  function keepTesting() {
+    if (mode.kind === "confirm" && !working.current)
+      setMode({ kind: "testing", draft: mode.draft });
+  }
   const [error, setError] = useState("");
   const working = useRef(false);
   const mounted = useRef(true);
@@ -35,64 +51,70 @@ export function WordBuddyScorer({
   }, []);
   const occupied = !!props.savedDraft?.placements.length;
   function toggle() {
-    if (!wordBuddyAvailable || working.current || props.locked) return;
+    if (
+      !wordBuddyAvailable ||
+      working.current ||
+      props.locked ||
+      scoringDraftPending
+    )
+      return;
     try {
       onHold(testing ? occupied : true);
     } catch {
       setError(
-        "Private testing cannot start or resume safely because browser recovery storage is unavailable.",
+        sharedGame
+          ? "Private testing cannot start or resume safely because browser recovery storage is unavailable."
+          : "This browser can’t remember the switch. Check storage access and try again.",
       );
       return;
     }
-    setDraft(undefined);
-    setConfirm(false);
     setError("");
-    if (testing) {
-      setTesting(false);
-      setParked(occupied);
-    } else {
-      setTesting(true);
-      setParked(false);
-    }
+    setMode(
+      testing ? { kind: occupied ? "parked" : "scoring" } : { kind: "testing" },
+    );
   }
   async function promote() {
     if (
       working.current ||
       props.locked ||
       occupied ||
-      !draft?.placements.length
+      scoringDraftPending ||
+      mode.kind !== "confirm" ||
+      !mode.draft.placements.length
     )
       return;
     working.current = true;
     setRecording(true);
     try {
-      if (await onPromote(draft)) {
-        if (!mounted.current) return;
-        setDraft(undefined);
-        setConfirm(false);
-        setTesting(false);
+      const promoted = await onPromote(mode.draft);
+      if (!mounted.current) return;
+      if (promoted) {
         try {
           onHold(false);
-          setParked(false);
+          setMode({ kind: "scoring" });
           setError("");
         } catch {
-          setParked(true);
+          setMode({ kind: "parked" });
           setError(
-            "Your play is saved as a scoring draft, but sharing is still paused because browser recovery storage is unavailable. Retry Resume live draft. Nothing was recorded.",
+            sharedGame
+              ? "Your play is saved as a scoring draft, but sharing is still paused because browser recovery storage is unavailable. Retry Resume live draft. Nothing was recorded."
+              : "Your draft is saved on this device. Check browser storage and try Return to scoring again.",
           );
         }
       } else {
-        setConfirm(false);
+        setMode({ kind: "testing", draft: mode.draft });
         setError(
           "The game changed or the draft could not be saved. Nothing was recorded. Return to scoring to review the current game.",
         );
       }
     } catch {
-      setConfirm(false);
-      if (mounted.current)
-        setError(
-          "The draft could not be saved. Sharing remains paused; review the current game before retrying.",
-        );
+      if (!mounted.current) return;
+      setMode({ kind: "testing", draft: mode.draft });
+      setError(
+        sharedGame
+          ? "The draft could not be saved. Sharing remains paused. Review the current game before retrying."
+          : "The scoring draft couldn’t be saved. Check your browser storage and try again.",
+      );
     } finally {
       working.current = false;
       if (mounted.current) setRecording(false);
@@ -101,21 +123,35 @@ export function WordBuddyScorer({
   function resume() {
     try {
       onHold(false);
-      setParked(false);
+      setMode({ kind: "scoring" });
       setError("");
     } catch {
       setError(
-        "Sharing is still paused because browser recovery storage is unavailable. Retry Resume live draft.",
+        sharedGame
+          ? "Sharing is still paused because browser recovery storage is unavailable. Retry Resume live draft."
+          : "Check your browser storage and try Return to scoring again.",
       );
     }
   }
+  const complete = props.game.status === "finalized";
+  const active =
+    props.game.status === "active" &&
+    !props.game.pendingEnd &&
+    !props.game.assistance;
   return (
     <>
-      <div className="word-buddy-controls">
-        {wordBuddyAvailable ? (
+      <div className="word-buddy-controls" data-parked={parked || undefined}>
+        {complete ? (
+          <span className="word-buddy-mode">Word Buddy</span>
+        ) : wordBuddyAvailable ? (
           <button
             className="button light"
-            disabled={props.locked || recording}
+            disabled={
+              props.locked ||
+              scoringDraftPending ||
+              recording ||
+              (!active && !testing)
+            }
             aria-pressed={testing}
             onClick={toggle}
           >
@@ -129,47 +165,66 @@ export function WordBuddyScorer({
             Word Buddy tools paused
           </span>
         )}
-        {!testing && !parked && (
+        {active && !testing && !parked && (
           <span
-            className="word-buddy-mode"
-            title="Live scoring — entries are shared"
+            className="word-buddy-mode live-mode"
+            title={
+              sharedGame
+                ? "Live scoring — entries are shared"
+                : "Only on this device"
+            }
           >
-            Live scoring
+            {sharedGame ? "Live scoring" : "Local scoring"}
           </span>
         )}
         {testing && occupied && <p>Your scoring draft is preserved.</p>}
         {testing && !occupied && (
           <button
             className="button primary"
-            disabled={props.locked || recording || !draft?.placements.length}
-            onClick={() => setConfirm(true)}
+            disabled={
+              props.locked || recording || !mode.draft?.placements.length
+            }
+            onClick={() => {
+              if (mode.kind === "testing" && mode.draft?.placements.length)
+                setMode({ kind: "confirm", draft: mode.draft });
+            }}
           >
             Use this play
           </button>
         )}
-        {testing && confirm && (
+        {mode.kind === "confirm" && (
           <Modal
             title="Use this play?"
-            onClose={() => {
-              if (!recording) setConfirm(false);
-            }}
+            dismissible={!recording}
+            onClose={keepTesting}
           >
-            <div role="group" aria-label="Share test play">
+            <div
+              role="group"
+              aria-label={
+                sharedGame ? "Share test play" : "Use test play on this device"
+              }
+            >
               <p>
-                Everyone will see these tiles as the scorer’s live draft for the
-                current turn. Review and Record are still required.
+                {sharedGame
+                  ? "Everyone will see these tiles as the scorer’s live draft for the current turn."
+                  : "These tiles will move to your scoring draft on this device."}{" "}
+                Review and Record are still required.
               </p>
               <button
                 className="button primary"
                 disabled={props.locked || recording || occupied}
                 onClick={() => void promote()}
               >
-                Share as live draft
+                {recording
+                  ? "Saving draft…"
+                  : sharedGame
+                    ? "Share as live draft"
+                    : "Use as scoring draft"}
               </button>
               <button
                 className="button light"
                 disabled={recording}
-                onClick={() => setConfirm(false)}
+                onClick={keepTesting}
               >
                 Keep testing
               </button>
@@ -180,39 +235,50 @@ export function WordBuddyScorer({
         {parked && (
           <>
             <p>
-              Your previous scoring draft is saved. Resuming makes it visible to
-              everyone.
+              {occupied
+                ? sharedGame
+                  ? "Your previous scoring draft is saved. Resuming makes it visible to everyone."
+                  : "Your scoring draft is saved on this device."
+                : sharedGame
+                  ? "Private testing ended. Resume to share new scoring entries with viewers."
+                  : "Private testing ended. Return to scoring on this device."}
             </p>
             <button
               className="button primary"
               disabled={props.locked || recording}
               onClick={resume}
             >
-              Resume live draft
+              {sharedGame ? "Resume live draft" : "Return to scoring"}
             </button>
           </>
         )}
-        {wordBuddyAvailable && (
-          <button className="button light" onClick={() => setHelp(true)}>
-            About
+        {wordBuddyAvailable && !complete && (
+          <button
+            className="button light buddy-help"
+            aria-label="About Word Buddy"
+            onClick={() => setHelp(true)}
+          >
+            <span className="buddy-help-full">About</span>
+            <span className="buddy-help-short">?</span>
           </button>
         )}
         {help && (
           <Modal title="About Word Buddy" onClose={() => setHelp(false)}>
             <p>
-              Word Buddy is on for this game. Scores and records count normally.
-              Everyone can privately check words against this game’s word list.
+              Word Buddy is on for this game. It doesn’t change how points are
+              scored or which results count. Everyone can privately check words
+              against this game’s word list.
             </p>
             <p>
               Test words uses green tiles, only on this device, for the current
               player’s turn. Returning to Score game clears test placements and
               restores available tiles. Your previous scoring draft is
-              preserved; record or clear it before using a test play.
+              preserved. Record or clear it before using a test play.
             </p>
             <p>
-              Earlier live letters may remain visible briefly while clearing.
-              Letters already seen cannot be made unseen. Use this play asks
-              before sharing and never records a turn automatically.
+              {sharedGame
+                ? "Earlier live letters may remain visible briefly while clearing. Use this play asks before sharing and never records a turn automatically."
+                : "Your tests and scoring draft stay on this device. Use this play asks before copying tiles to your draft."}
             </p>
           </Modal>
         )}
@@ -228,7 +294,10 @@ export function WordBuddyScorer({
           privateTesting
           locked={props.locked || recording}
           savedDraft={undefined}
-          onDraft={setDraft}
+          onDraft={(draft) => {
+            if (mode.kind === "testing" && !working.current)
+              setMode({ kind: "testing", draft });
+          }}
           onRecord={async () => false}
           onUndo={undefined}
           onRequestExtraTiles={undefined}

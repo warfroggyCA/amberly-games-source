@@ -2,7 +2,9 @@
   min-height: calc(100dvh - 48px);
   max-width: 1120px;
   margin: 0 auto;
-  padding: 24px max(16px, env(safe-area-inset-right)) 40px;
+  padding: max(20px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
   color: var(--ink);
 }
 .gym-heading {
@@ -24,8 +26,8 @@
 }
 .gym-preview-note {
   padding: 10px 0;
-  border-block: 1px solid var(--line);
-  font-size: 0.85rem;
+  margin: 0;
+  font-size: 0.9rem;
   line-height: 1.5;
 }
 .gym-welcome {
@@ -45,26 +47,22 @@
   max-width: 420px;
   justify-self: center;
 }
-@media (max-width: 650px) {
-  .gym-welcome {
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-  .gym-mascot {
-    width: min(75vw, 300px);
-  }
-}
+
 .gym-welcome h2 {
-  font-size: 2rem;
+  font-size: clamp(1.45rem, 4.2vw, 2.4rem);
+  text-wrap: balance;
+  line-height: 1.1;
   margin: 0;
 }
 .gym-welcome p {
-  line-height: 1.65;
+  line-height: 1.45;
+  margin: 8px 0 0;
 }
 .gym-welcome fieldset {
   border: 0;
-  padding: 12px 0;
-  margin: 20px 0;
+  padding: 0;
+  min-inline-size: 0;
+  margin: 18px 0;
 }
 .gym-welcome legend {
   font-weight: 700;
@@ -73,10 +71,31 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-right: 24px;
-  min-height: 44px;
+  padding: 6px 8px;
+  line-height: 1.2;
+  min-height: 48px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  font-weight: 600;
+  cursor: pointer;
+}
+.gym-mode-choice {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
+  margin-top: 8px;
+}
+.gym-welcome label:has(input:checked) {
+  color: var(--forest);
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.gym-welcome fieldset p {
+  font-size: 0.93rem;
 }
 .gym-welcome input {
+  flex: none;
+  margin: 0;
   width: 20px;
   height: 20px;
   accent-color: var(--forest);
@@ -405,7 +424,7 @@
   font-size: 0.62rem;
 }
 .gym-active .gym-preview-note {
-  margin: 8px 0;
+  margin: 6px 0;
   padding: 6px 0;
   font-size: 0.75rem;
 }
@@ -686,6 +705,7 @@
 
 .gym-header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
@@ -1015,8 +1035,19 @@
   background: #225d4210;
   font-size: 0.85rem;
 }
+.gym-status .icon-button {
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+}
+.gym-status {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-height: min(50dvh, 22rem);
+  overflow: auto;
+}
 .gym-status-content {
-  flex: 1;
+  flex: 1 1 11rem;
   min-width: 0;
 }
 .gym-thinking {
@@ -1053,13 +1084,119 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 0 12px;
   border-bottom: 1px solid var(--line);
-  margin-bottom: 12px;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
 }
 .gym-profile-status p {
-  flex: 1;
+  flex: 1 1 10rem;
+  margin: 6px 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.gym-profile-status[data-attention] p {
+  flex-basis: 100%;
+}
+.gym-profile-status .text-button {
+  min-height: 44px;
+  font-size: inherit;
+}
+.gym-heading {
+  flex-wrap: wrap;
+}
+.gym-lab .gym-preview-note:empty {
+  display: none;
+}
+.gym-lab .gym-start > button {
+  min-height: 48px;
+  font-size: 1rem;
+  white-space: normal;
+}
+.gym-hints:focus,
+.gym-score:focus,
+.gym-board:focus {
+  outline-offset: 4px;
+}
+@media (max-width: 650px) {
+  .gym-lab:not(.gym-active) {
+    padding-top: max(14px, env(safe-area-inset-top));
+  }
+  .gym-lab .gym-heading {
+    gap: 8px;
+  }
+  .gym-heading .gym-header-actions {
+    width: 100%;
+    gap: 6px;
+  }
+  .gym-heading .gym-header-actions .button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+    font-size: 0.875rem;
+  }
+  .gym-lab .gym-heading h1 {
+    margin: 0;
+    font-size: 1.65rem;
+  }
+  .gym-heading .gym-eyebrow {
+    font-size: 0.65rem;
+  }
+  .gym-active .gym-heading .gym-eyebrow {
+    display: none;
+  }
+  .gym-lab .gym-preview-note {
+    font-size: 0.875rem;
+    padding-block: 6px;
+    margin-block: 0;
+  }
+  .gym-welcome {
+    container: gym-welcome / inline-size;
+    grid-template-columns: minmax(0, 1fr) 42%;
+    gap: 10px;
+    padding: 10px 0;
+  }
+  .gym-welcome-copy {
+    display: contents;
+  }
+  .gym-welcome-intro {
+    grid-area: 1 / 1;
+  }
+  .gym-welcome .gym-mascot {
+    grid-area: 1 / 2;
+    width: 100%;
+  }
+  .gym-welcome-intro p {
+    font-size: 0.925rem;
+  }
+  .gym-start {
+    grid-column: 1 / -1;
+  }
+  .gym-start > button {
+    width: 100%;
+  }
+  .gym-welcome fieldset {
+    margin: 10px 0 14px;
+  }
+  .gym-welcome label {
+    font-size: 0.9rem;
+  }
+}
+@container gym-welcome (width < 16.5rem) {
+  .gym-welcome-intro {
+    grid-column: 1 / -1;
+  }
+  .gym-welcome .gym-mascot {
+    grid-area: 2 / 1 / 3 / -1;
+    width: min(8rem, 60%);
+  }
+}
+@media (max-width: 360px) {
+  .gym-profile-status p {
+    flex-basis: 8.5rem;
+  }
+  .gym-welcome label {
+    gap: 4px;
+    padding-inline: 5px;
+  }
 }
 .gym-history-events {
   padding-left: 20px;
@@ -1103,18 +1240,23 @@
 }
 .gym-history-board .premium-TW {
   background: var(--board-tw);
+  color: var(--board-premium-ink);
 }
 .gym-history-board .premium-DW {
   background: var(--board-dw);
+  color: var(--board-dw-ink);
 }
 .gym-history-board .premium-TL {
   background: var(--board-tl);
+  color: var(--board-premium-ink);
 }
 .gym-history-board .premium-DL {
   background: var(--board-dl);
+  color: var(--board-dl-ink);
 }
 .gym-history-board span:not(.has-tile) {
-  font-size: 8px;
+  font-size: clamp(8px, 2.2vw, 12px);
+  font-weight: 700;
 }
 
 /* A filled landing square and outer ring stay visible around a touch contact.
@@ -1168,10 +1310,6 @@
   background: #922b26;
   border-color: #ffd2cb;
   color: white;
-}
-
-.gym-new-practice {
-  margin: 8px 0 0 8px;
 }
 
 .gym-move-explorer {
@@ -1449,4 +1587,95 @@
     --comparison-ink: #dfc1ff;
     --comparison-fill: #40304f;
   }
+}
+
+.practice-history-view > section > :last-child {
+  margin-bottom: 0;
+}
+.practice-history-view .gym-header-actions + p {
+  margin-top: 16px;
+  font-size: 0.925rem;
+  line-height: 1.5;
+}
+.practice-history-view .gym-progress {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 8px;
+}
+.practice-history-view .gym-progress-stats {
+  gap: 8px 16px;
+  justify-content: space-between;
+  margin: 4px 0;
+}
+.practice-history-view .gym-progress-stats dt {
+  font-size: 0.84rem;
+}
+.practice-history-view .gym-progress-stats dd {
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.practice-history-view .gym-progress summary {
+  cursor: pointer;
+  min-height: 44px;
+  color: var(--forest);
+}
+.gym-history-title {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px 0;
+}
+.gym-history-title h3 {
+  margin: 0;
+}
+.gym-history-title .text-button {
+  min-height: 44px;
+  font-size: 1rem;
+  text-decoration: underline;
+}
+.gym-history-sessions {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+  display: grid;
+  gap: 12px;
+}
+.gym-session {
+  display: flex;
+  width: 100%;
+  padding: 12px;
+  text-align: left;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  justify-content: space-between;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.94rem;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--theme-surface, var(--paper));
+}
+.gym-session > span:first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.gym-session strong {
+  font-size: 1rem;
+}
+.gym-session-action {
+  color: var(--forest);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.gym-session:hover {
+  border-color: var(--forest);
+}
+.practice-history-view .gym-header-actions .button {
+  font-size: 1rem;
 }

@@ -99,6 +99,16 @@ export function useGymDraft(key: string | null, value: GymDraft | null) {
       loaded && writable && encoded && encoded !== written
         ? "Saving practice on this device…"
         : status,
-    flush: () => queue.current,
+    // Do not promise that a local draft survived a failed or superseded write.
+    flush: async () => {
+      const owner = active.current;
+      await queue.current;
+      return (
+        !!owner &&
+        owner === active.current &&
+        owner.key === key &&
+        !owner.failed
+      );
+    },
   };
 }

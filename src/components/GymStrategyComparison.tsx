@@ -1,3 +1,4 @@
+import { pointsLabel } from "../lib/score-labels";
 import type { StrategyCoaching } from "../domain/gym/coaching";
 import { GymStrategyTakeaways } from "./GymStrategyFeedback";
 export type StrategyView = "requested" | "recommended";
@@ -47,7 +48,7 @@ export function GymStrategyComparison({
                 {key === "requested" ? "Your move" : "Another option"}
               </span>
               <strong>
-                {name(move.label)} · {move.points} points
+                {name(move.label)} · {pointsLabel(move.points)}
               </strong>
               <span>{view === key ? "Showing on board" : "Show on board"}</span>
             </button>

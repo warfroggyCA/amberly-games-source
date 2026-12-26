@@ -10,9 +10,8 @@ separate catalog versions prevent reuse of the wrong profile-access subset.
 
 Spectators send a memory-only scoreboard version. PostgreSQL evaluates the
 existing authorized `read_watch` function on every request and omits unchanged
-scoreboard JSON before it crosses the database connection. Drafts keep their
-existing separate one-second reads, so a draft heartbeat does not resend the
-board. Completed games still check link validity every five seconds.
+scoreboard JSON before it crosses the database connection. Drafts use a separate read every second during entry, easing to two
+seconds after five empty reads. A heartbeat never resends the board. Completed games still check link validity every five seconds.
 
 Crokinole polling follows the current route: lobby, Crokinole, Record Book and
 Settings. Scrabble, Players and History do not fetch unused Crokinole snapshots.
@@ -58,7 +57,7 @@ and timings. Selected database server-to-client byte counts:
 
 These are paired transport measurements, not provider bills or complete-session
 savings. They exclude authentication-service traffic, TLS/pooler framing, browser
-HTTP overhead and the unchanged one-second draft stream. Cold/changed spectator
+HTTP overhead and the draft stream, which used one-second reads in this benchmark. Cold/changed spectator
 responses add a small version overhead. Crokinole hashing still reads/serializes
 page states inside PostgreSQL; reduced wire bytes do not establish reduced CPU.
 Exact timings vary by machine. Browser tests separately check hidden/resumed

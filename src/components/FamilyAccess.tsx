@@ -85,7 +85,10 @@ export function FamilyAccess({
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(true);
+  const [pending, setPending] = useState<
+    "session" | "code" | "verify" | "google" | null
+  >("session");
+  const busy = pending !== null;
   const [retryAt, setRetryAt] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const active = useRef<AbortController | null>(null);
@@ -151,13 +154,13 @@ export function FamilyAccess({
       .finally(() => {
         if (active.current === controller) {
           active.current = null;
-          setBusy(false);
+          setPending(null);
         }
       });
   }, []);
 
   function recheckSession() {
-    setBusy(true);
+    setPending("session");
     setError(null);
     void loadSession();
   }
@@ -198,7 +201,7 @@ export function FamilyAccess({
     }
     const controller = new AbortController();
     active.current = controller;
-    setBusy(true);
+    setPending(kind);
     setError(null);
     setNotice(null);
     // Count every send attempt, including uncertain network results. The
@@ -242,7 +245,7 @@ export function FamilyAccess({
     } finally {
       if (active.current === controller) {
         active.current = null;
-        setBusy(false);
+        setPending(null);
       }
     }
   }
@@ -251,7 +254,7 @@ export function FamilyAccess({
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    setBusy(true);
+    setPending("google");
     setError(null);
     setNotice(null);
     let navigating = false;
@@ -271,6 +274,19 @@ export function FamilyAccess({
         throw new Error("Google sign-in did not start. Please retry.");
       }
       window.location.assign(destination.href);
+      // A cancelled navigation can leave this document active without a
+      // pageshow event. Release only this attempt. Never retry OAuth for them.
+      const recovery = window.setTimeout(() => {
+        if (active.current !== controller) return;
+        active.current = null;
+        setPending(null);
+        setError("Google hasn’t opened. Check your connection and try again.");
+      }, 25_000);
+      controller.signal.addEventListener(
+        "abort",
+        () => window.clearTimeout(recovery),
+        { once: true },
+      );
       navigating = true;
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -281,9 +297,9 @@ export function FamilyAccess({
         );
       }
     } finally {
-      if (active.current === controller) {
+      if (!navigating && active.current === controller) {
         active.current = null;
-        if (!navigating) setBusy(false);
+        setPending(null);
       }
     }
   }
@@ -303,8 +319,11 @@ export function FamilyAccess({
             Shared games aren’t connected here yet. You can still score a game
             on this device.
           </p>
-          <p>Your existing games and profiles are safely saved here.</p>
-          <Link href="/" className="btn primary">
+          <p>
+            Games started here stay in this browser and won’t appear in family
+            history.
+          </p>
+          <Link href="/" prefetch={false} className="btn primary">
             Continue on this device
           </Link>
         </>
@@ -376,7 +395,9 @@ export function FamilyAccess({
                 disabled={busy}
                 onClick={() => void signInWithGoogle()}
               >
-                Continue with Google
+                {pending === "google"
+                  ? "Opening Google…"
+                  : "Continue with Google"}
               </button>
               <p>Or use an email code — no Google account needed.</p>
             </>
@@ -415,7 +436,7 @@ export function FamilyAccess({
                   type="submit"
                   disabled={busy || !/^\d{6,10}$/.test(token)}
                 >
-                  {busy ? "Checking code…" : "Sign in"}
+                  {pending === "verify" ? "Checking code…" : "Sign in"}
                 </button>
                 <div className="family-access-actions">
                   <button
@@ -424,9 +445,11 @@ export function FamilyAccess({
                     disabled={busy || secondsLeft > 0}
                     onClick={() => void submit("code")}
                   >
-                    {secondsLeft > 0
-                      ? `Resend in ${secondsLeft}s`
-                      : "Send another code"}
+                    {pending === "code"
+                      ? "Sending code…"
+                      : secondsLeft > 0
+                        ? `Resend in ${secondsLeft}s`
+                        : "Send another code"}
                   </button>
                   <button
                     type="button"
@@ -473,7 +496,7 @@ export function FamilyAccess({
                   type="submit"
                   disabled={busy || secondsLeft > 0}
                 >
-                  {busy
+                  {pending === "code"
                     ? "Requesting code…"
                     : secondsLeft > 0
                       ? `Try again in ${secondsLeft}s`
@@ -493,6 +516,12 @@ export function FamilyAccess({
             )}
           </form>
         </>
+      )}
+      {session?.configured && (
+        <p className="family-access-hint">
+          Family superadmins can see your account email, which parts of Amberly
+          you use and estimated active time.
+        </p>
       )}
     </FamilyWelcome>
   );

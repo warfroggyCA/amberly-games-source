@@ -121,15 +121,32 @@ test("Crokinole polling stops on Scrabble routes and resumes on return", async (
     )
       reads++;
   });
-  await page.goto("/family/settings");
+  await page.goto("/family");
   await page
-    .getByRole("button", { name: "Scrabble records", exact: true })
+    .getByRole("region", { name: "Scrabble", exact: true })
+    .getByRole("button", { name: "Start game", exact: true })
     .click();
-  await expect(page).toHaveURL(/family\/scrabble\?view=records/);
+  await expect(page).toHaveURL(/family\/scrabble\?view=new/);
   const before = reads;
   await page.waitForTimeout(5500);
   expect(reads).toBe(before);
   await page.goBack();
-  await expect(page).toHaveURL(/family\/settings$/);
+  await expect(page).toHaveURL(/family$/);
   await expect.poll(() => reads).toBeGreaterThan(before);
+});
+
+test("Settings opens the same Record Book with family navigation and a working back path", async ({
+  page,
+}) => {
+  await installFixture(page);
+  await page.goto("/family/settings");
+  await page.getByRole("button", { name: "Open Record Book" }).click();
+  await expect(page).toHaveURL(/family\/records$/);
+  await expect(
+    page
+      .getByRole("navigation", { name: "Amberly Games" })
+      .getByRole("button", { name: "Record Book" }),
+  ).toHaveAttribute("aria-current", "page");
+  await page.goBack();
+  await expect(page).toHaveURL(/family\/settings$/);
 });

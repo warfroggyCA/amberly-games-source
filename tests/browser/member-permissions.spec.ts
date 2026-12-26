@@ -638,6 +638,7 @@ test("Quit game cancels safely and retries only the chosen unfinished game", asy
       type: "delete-practice-game",
       gameId: game.id,
       expectedRevision: game.revision,
+      generation: shared.gameAccess[game.id].generation,
       reason: "Quit unfinished game",
     });
     if (writes.length === 1) return route.abort("internetdisconnected");
@@ -734,7 +735,12 @@ test("Quit game cancels safely and retries only the chosen unfinished game", asy
   await expect(page.locator(".game-list-item")).toContainText("Paused");
 });
 
-for (const change of ["ownership", "revision", "finalized"] as const) {
+for (const change of [
+  "ownership",
+  "generation",
+  "revision",
+  "finalized",
+] as const) {
   test(`Quit rechecks ${change} while final confirmation is open`, async ({
     page,
   }) => {
@@ -757,7 +763,9 @@ for (const change of ["ownership", "revision", "finalized"] as const) {
       name: "Are you sure?",
       exact: true,
     });
-    if (change === "ownership") {
+    if (change === "generation") {
+      shared.gameAccess[game.id].generation += 2;
+    } else if (change === "ownership") {
       shared.gameAccess[game.id].scorerUserId = memberId;
       shared.gameAccess[game.id].canScore = false;
     } else {
@@ -788,9 +796,9 @@ for (const change of ["ownership", "revision", "finalized"] as const) {
       () =>
         new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
     );
-    await dialog
-      .getByRole("button", { name: "Yes, quit this game", exact: true })
-      .click();
+    await expect(
+      dialog.getByRole("button", { name: "Yes, quit this game", exact: true }),
+    ).toBeDisabled();
     await expect(dialog.getByRole("alert")).toContainText(
       "Nothing was discarded",
     );
@@ -799,3 +807,52 @@ for (const change of ["ownership", "revision", "finalized"] as const) {
     await expect(dialog).toHaveCount(0);
   });
 }
+
+test("a pending scorer takeover stays attached to the reviewed assignment", async ({
+  page,
+}) => {
+  const shared = fixture();
+  const game = shared.games[0];
+  const access = shared.gameAccess[game.id];
+  access.canScore = false;
+  access.mode = "confirmed";
+  access.scorerUserId = memberId;
+  const writes: SharedMutation[] = [];
+  await mock(page, shared, async (route, mutation) => {
+    writes.push(mutation);
+    access.scorerUserId = adminId;
+    access.generation++;
+    access.canScore = true;
+    return route.fulfill({ json: { game, gameAccess: access } });
+  });
+  await page.getByRole("button", { name: "Open game menu" }).click();
+  await page.getByText("Scoring ownership", { exact: true }).click();
+  const start = page.getByRole("button", { name: "Become the scorer…" });
+  const confirm = page.getByRole("button", { name: "Confirm — become scorer" });
+  await start.click();
+  await page.getByLabel("Reason for changing scorer").fill("Handoff");
+  await expect(confirm).toBeEnabled();
+  access.generation += 2;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(
+    page.getByText(/Scoring changed while you were deciding/),
+  ).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  expect(writes).toEqual([]);
+  await page
+    .locator(".family-transfer")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await start.click();
+  await page.getByLabel("Reason for changing scorer").fill("New handoff");
+  await confirm.click();
+  await expect(confirm).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].operation).toMatchObject({
+    type: "take-over-scoring",
+    expectedGeneration: 3,
+    reason: "New handoff",
+  });
+});
