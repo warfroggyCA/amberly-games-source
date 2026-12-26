@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Puzzle } from "../domain/gym/model";
 import type { ScoredMove } from "../domain/solver";
 import type { VerifiedWord } from "../domain/verified-words";
@@ -85,6 +85,16 @@ function Choices({
     </>
   );
 }
+type MoveJob =
+  | { kind: "list" }
+  | {
+      kind: "comparison";
+      progress: CoachingProgress | null;
+      quick: StrategyCoaching | null;
+    }
+  | { kind: "failed"; operation: "list" | "comparison"; message: string }
+  | { kind: "idle" };
+
 export function GymMoves({
   puzzle,
   words,
@@ -99,112 +109,129 @@ export function GymMoves({
   onStrategy: () => void;
 }) {
   const [catalog, setCatalog] = useState<MoveCatalog | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(true);
+  const [job, setJob] = useState<MoveJob>({ kind: "list" });
+  const busy = job.kind === "list" || job.kind === "comparison";
+  const quick = job.kind === "comparison" ? job.quick : null;
+  const error = job.kind === "failed" ? job.message : "";
   const [selected, setSelected] = useState<ScoredMove | null>(null);
-  const [progress, setProgress] = useState<CoachingProgress | null>(null);
   const [coaching, setCoaching] = useState<StrategyCoaching | null>(null);
-  const [quick, setQuick] = useState<StrategyCoaching | null>(null);
-  const receive = useRef<((event: MessageEvent) => void) | null>(null);
   const [limit, setLimit] = useState(25);
   const [retry, setRetry] = useState(0);
-  const worker = useRef<Worker | null>(null),
-    serial = useRef(1);
-  const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const worker = useRef<Worker | null>(null);
+  const serial = useRef(0);
   useEffect(() => {
-    let active = true;
-    let instance: Worker;
+    const id = ++serial.current;
+    let instance: Worker | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const fail = () => {
+      if (id !== serial.current) return;
+      serial.current++;
+      clearTimeout(timeout);
+      instance?.terminate();
+      worker.current = null;
+      setJob({
+        kind: "failed",
+        operation: "list",
+        message:
+          "Search could not finish. Your tiles are kept. Retry the search or close this list.",
+      });
+    };
     try {
       instance = new Worker(
         new URL("../lib/gym-lab.worker.ts", import.meta.url),
         { type: "module" },
       );
+      worker.current = instance;
+      timeout = setTimeout(fail, 18_000);
+      instance.onerror = fail;
+      instance.addEventListener("messageerror", fail, { once: true });
+      instance.onmessage = ({ data }) => {
+        if (id !== serial.current || data?.id !== id) return;
+        if (
+          data.type !== "all-moves" ||
+          !Array.isArray(data.catalogue?.moves) ||
+          typeof data.catalogue.complete !== "boolean"
+        )
+          return fail();
+        ++serial.current;
+        instance?.removeEventListener("messageerror", fail);
+        clearTimeout(timeout);
+        setCatalog(data.catalogue);
+        setJob({ kind: "idle" });
+      };
+      instance.postMessage({ id, type: "all-moves", puzzle, words });
     } catch {
-      queueMicrotask(() => {
-        setBusy(false);
-        setError(
-          "This browser could not start the search. Your tiles are kept; please retry.",
-        );
-      });
-      return;
+      queueMicrotask(fail);
     }
-    worker.current = instance;
-    const id = ++serial.current;
-    const fail = () => {
-      instance.terminate();
-      worker.current = null;
-      setBusy(false);
-      setError(
-        "Search could not finish. Your own tiles are kept; close this list or retry.",
-      );
+    const invalidate = () => {
+      ++serial.current;
     };
-    timeout.current = setTimeout(fail, 18000);
-    instance.onerror = fail;
-    receive.current = instance.onmessage = ({ data }) => {
-      if (!active || data.id !== serial.current) return;
-      if (data.type === "checkpoint") {
-        setQuick(data.strategy);
-        return;
-      }
-      if (data.type === "progress") {
-        setProgress(data.progress ?? null);
-        return;
-      }
-      if (timeout.current) clearTimeout(timeout.current);
-      setBusy(false);
-      setQuick(null);
-      if (data.type === "error") {
-        setError(data.message);
-        return;
-      }
-      if (data.type === "all-moves") setCatalog(data.catalogue);
-      if (data.type === "strategy") setCoaching(data.strategy);
-    };
-    instance.postMessage({ id, type: "all-moves", puzzle, words });
     return () => {
-      active = false;
+      invalidate();
       worker.current?.terminate();
       worker.current = null;
-      if (timeout.current) clearTimeout(timeout.current);
+      clearTimeout(timeout);
     };
   }, [puzzle, words, retry]);
-  const groups = groupMoves(catalog?.moves ?? []);
+  // Checkpoint messages can arrive often. Group the list only once per search.
+  const groups = useMemo(() => groupMoves(catalog?.moves ?? []), [catalog]);
   function choose(move: ScoredMove) {
     if (busy) return;
     setSelected(move);
     setCoaching(null);
+    if (job.kind === "failed" && job.operation === "comparison")
+      setJob({ kind: "idle" });
     onPreview(move);
   }
   function stopComparison() {
     ++serial.current;
     worker.current?.terminate();
     worker.current = null;
-    setBusy(false);
-    setQuick(null);
+    setJob({ kind: "idle" });
   }
   function compare() {
     if (!selected || busy) return;
     onStrategy();
-    setProgress(null);
-    setQuick(null);
-    setBusy(true);
-    setError("");
+    setJob({ kind: "comparison", quick: null, progress: null });
     setCoaching(null);
     const id = ++serial.current;
+    const fail = () => {
+      if (id !== serial.current) return;
+      stopComparison();
+      setJob({
+        kind: "failed",
+        operation: "comparison",
+        message:
+          "The comparison could not finish. Your tiles and move list are kept. Try this move again.",
+      });
+    };
     try {
-      if (!worker.current) {
-        worker.current = new Worker(
-          new URL("../lib/gym-lab.worker.ts", import.meta.url),
-          { type: "module" },
-        );
-        worker.current.onmessage = receive.current;
-      }
-      worker.current.onerror = () => {
-        if (id !== serial.current) return;
-        stopComparison();
-        setError(
-          "The comparison could not finish. Your tiles and move list are kept.",
-        );
+      worker.current ??= new Worker(
+        new URL("../lib/gym-lab.worker.ts", import.meta.url),
+        {
+          type: "module",
+        },
+      );
+      worker.current.addEventListener("messageerror", fail, { once: true });
+      worker.current.onerror = fail;
+      worker.current.onmessage = ({ data }) => {
+        if (id !== serial.current || data?.id !== id) return;
+        if (data.type === "progress") {
+          setJob((s) =>
+            s.kind === "comparison"
+              ? { ...s, progress: data.progress ?? null }
+              : s,
+          );
+        } else if (data.type === "checkpoint" && data.strategy) {
+          setJob((s) =>
+            s.kind === "comparison" ? { ...s, quick: data.strategy } : s,
+          );
+        } else if (data.type === "strategy" && data.strategy) {
+          worker.current?.removeEventListener("messageerror", fail);
+          ++serial.current;
+          setJob({ kind: "idle" });
+          setCoaching(data.strategy);
+        } else fail();
       };
       worker.current.postMessage({
         id,
@@ -214,10 +241,7 @@ export function GymMoves({
         action: { type: "play", placements: selected.placements },
       });
     } catch {
-      stopComparison();
-      setError(
-        "The comparison could not start. Your tiles and move list are kept.",
-      );
+      fail();
     }
   }
   return (
@@ -228,7 +252,9 @@ export function GymMoves({
             ? "All moves"
             : catalog
               ? "Moves found"
-              : "Finding moves…"}
+              : job.kind === "failed"
+                ? "Move search unavailable"
+                : "Finding moves…"}
         </h3>
         <button className="button light" onClick={onClose}>
           Close move list
@@ -237,14 +263,16 @@ export function GymMoves({
       <p>
         {catalog
           ? `${catalog.moves.length}${catalog.complete ? " legal placements" : " placements found so far — search incomplete"}. Highest score first; tap a word to preview, or expand its other placements.`
-          : "Searching your full rack and this board. Your draft is kept."}
+          : job.kind === "failed"
+            ? "Your draft is kept."
+            : "Searching your full rack and this board. Your draft is kept."}
       </p>
       {busy && (
         <div role="status">
-          {catalog ? (
+          {job.kind === "comparison" ? (
             <>
               <p>Thinking about this placement…</p>
-              <GymStrategyProgress progress={progress} />
+              <GymStrategyProgress progress={job.progress} />
               <button
                 className="button light"
                 disabled={!quick}
@@ -273,18 +301,19 @@ export function GymMoves({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
-      {!busy && (error || (catalog && !catalog.complete)) && (
-        <button
-          className="button light"
-          onClick={() => {
-            setBusy(true);
-            setError("");
-            setRetry((n) => n + 1);
-          }}
-        >
-          Retry search
-        </button>
-      )}
+      {!busy &&
+        ((job.kind === "failed" && job.operation === "list") ||
+          (catalog && !catalog.complete)) && (
+          <button
+            className="button light"
+            onClick={() => {
+              setJob({ kind: "list" });
+              setRetry((n) => n + 1);
+            }}
+          >
+            Retry search
+          </button>
+        )}
       {selected && (
         <div className="gym-selected-move">
           <p>
@@ -292,11 +321,7 @@ export function GymMoves({
             <MoveName move={selected} />
             <Crosswords move={selected} />
           </p>
-          <button
-            className="button light"
-            disabled={busy || !!error}
-            onClick={compare}
-          >
+          <button className="button light" disabled={busy} onClick={compare}>
             Compare strategy for this move
           </button>
           {coaching && (

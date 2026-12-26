@@ -826,7 +826,8 @@ test("sampled strategy returns useful feedback and preserves the draft", async (
 }, info) => {
   await page.addInitScript(() => {
     const OriginalWorker = window.Worker;
-    let stalled = false;
+    let lateFailure: (() => void) | undefined;
+    let unreadable = false;
     window.Worker = class extends OriginalWorker {
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
@@ -840,8 +841,8 @@ test("sampled strategy returns useful feedback and preserves the draft", async (
         // Random positions and budget exhaustion are covered separately.
         if (message.type === "generate")
           message = { ...message, seed: "gym-feasibility-v1-0" };
-        if (message.type === "strategy" && !stalled) {
-          stalled = true;
+        if (message.type === "strategy" && !lateFailure) {
+          lateFailure = () => this.dispatchEvent(new Event("messageerror"));
           setTimeout(
             () =>
               this.dispatchEvent(
@@ -855,6 +856,13 @@ test("sampled strategy returns useful feedback and preserves the draft", async (
               ),
             50,
           );
+          return;
+        }
+        if (message.type === "strategy" && lateFailure && !unreadable) {
+          unreadable = true;
+          // A cancelled worker must not end its successor, even on a late error.
+          lateFailure();
+          setTimeout(() => this.dispatchEvent(new Event("messageerror")), 5);
           return;
         }
         super.postMessage(message);
@@ -940,6 +948,13 @@ test("sampled strategy returns useful feedback and preserves the draft", async (
   await page.clock.fastForward(19000);
   await expect(page.locator(".gym-status")).toContainText("Thinking…");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(await readDraft()).toEqual(draft);
+  await page
+    .getByRole("button", { name: "Compare strategy", exact: true })
+    .click();
+  await expect(page.locator(".gym-status")).toContainText(
+    "could not read the result",
+  );
   expect(await readDraft()).toEqual(draft);
   await page
     .getByRole("button", { name: "Compare strategy", exact: true })

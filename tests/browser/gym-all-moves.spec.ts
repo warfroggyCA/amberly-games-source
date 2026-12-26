@@ -125,3 +125,70 @@ test("incomplete search explicitly labels moves found", async ({ page }) => {
     page.getByRole("button", { name: "Retry search", exact: true }),
   ).toBeVisible();
 });
+
+test("failed comparison retries that move and ignores a late reply without searching the list again", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const Native = window.Worker;
+    let requests = 0,
+      lists = 0;
+    window.Worker = class extends Native {
+      postMessage(value: { type: string; id: number; seed?: string }) {
+        if (value.type === "generate")
+          value = { ...value, seed: "gym-feasibility-v1-0" };
+        if (value.type === "all-moves")
+          document.documentElement.dataset.listCalls = String(++lists);
+        if (value.type !== "strategy") return super.postMessage(value);
+        document.documentElement.dataset.strategyCalls = String(++requests);
+        if (requests === 1) {
+          window.addEventListener(
+            "stale-worker",
+            () =>
+              this.dispatchEvent(
+                new MessageEvent("message", {
+                  data: {
+                    type: "error",
+                    message: "Stale worker",
+                    id: value.id,
+                  },
+                }),
+              ),
+            { once: true },
+          );
+          setTimeout(
+            () => this.dispatchEvent(new MessageEvent("messageerror")),
+            0,
+          );
+        }
+      }
+    };
+  });
+  await page.goto("/gym-lab");
+  await page
+    .getByRole("button", { name: "Start practice", exact: true })
+    .click();
+  await page.getByRole("button", { name: "All moves", exact: true }).click();
+  const explorer = page.getByRole("region", { name: "Move explorer" });
+  const first = explorer.locator(".gym-move-main").first();
+  await first.click();
+  const compare = explorer.getByRole("button", {
+    name: "Compare strategy for this move",
+  });
+  await compare.click();
+  await expect(explorer.getByRole("alert")).toContainText("comparison");
+  await expect(
+    explorer.getByRole("button", { name: "Retry search" }),
+  ).toHaveCount(0);
+  await compare.click();
+  await page.evaluate(() => window.dispatchEvent(new Event("stale-worker")));
+  await expect(explorer.getByRole("alert")).toHaveCount(0);
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-list-calls", "1");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-strategy-calls",
+    "2",
+  );
+  await explorer.getByRole("button", { name: "Cancel comparison" }).click();
+  await expect(compare).toBeEnabled();
+});

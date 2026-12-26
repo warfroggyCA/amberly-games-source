@@ -39,8 +39,15 @@ export function analyseTurn(
     worker.onmessage = (event) => finish(event.data as CoachingAnswer);
     worker.onerror = () =>
       finish(undefined, "The review worker could not finish.");
-    worker.onmessageerror = () =>
-      finish(undefined, "The review response could not be read.");
-    worker.postMessage({ position, rack });
+    worker.addEventListener(
+      "messageerror",
+      () => finish(undefined, "The review response could not be read."),
+      { once: true },
+    );
+    try {
+      worker.postMessage({ position, rack });
+    } catch {
+      finish(undefined, "The review could not start. Try again.");
+    }
   });
 }

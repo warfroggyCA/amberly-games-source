@@ -55,6 +55,22 @@ import { useGymDraft } from "./useGymDraft";
 import { useGymMotion } from "./useGymMotion";
 import { gymDraftKey, type GymDraft } from "../lib/gym-draft";
 import { GymDragViewport } from "../lib/gym-drag-viewport";
+type GymJob =
+  | { kind: "generate" | "restore" | "refresh" | "check" }
+  | {
+      kind: "strategy";
+      id: number;
+      attemptId: string | null;
+      quick: StrategyCoaching | null;
+      progress: CoachingProgress | null;
+    };
+const jobMessages: Record<GymJob["kind"], string> = {
+  generate: "Preparing a fresh board…",
+  restore: "Restoring your board…",
+  refresh: "Refreshing scores and hints…",
+  check: "Checking your move…",
+  strategy: "Thinking…",
+};
 interface Ready {
   puzzle: Puzzle;
   answer: ScoreSummary;
@@ -134,15 +150,10 @@ export function GymLab({
   const [ready, setReady] = useState<Ready | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft([]));
   const currentDraft = useRef(draft);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [job, setJob] = useState<GymJob | null>(null);
+  const busy = job !== null;
   const [message, setMessage] = useState("");
   const [grade, setGrade] = useState<Grade | null>(null);
-  const [quickStrategy, setQuickStrategy] = useState<StrategyCoaching | null>(
-    null,
-  );
-  const acceptQuick = useRef<((result: StrategyCoaching) => void) | null>(null);
-  const [strategyProgress, setStrategyProgress] =
-    useState<CoachingProgress | null>(null);
   const [strategyView, setStrategyView] = useState<StrategyView>("requested");
   const [strategy, setStrategy] = useState<StrategyCoaching | null>(null);
   const [help, setHelp] = useState(false);
@@ -470,29 +481,30 @@ export function GymLab({
       );
     }
   }
-  function stop() {
-    setQuickStrategy(null);
-    acceptQuick.current = null;
+  const disposeWorker = useCallback(() => {
     worker.current?.terminate();
     worker.current = null;
     if (timeout.current) clearTimeout(timeout.current);
     timeout.current = null;
     serial.current++;
-    setBusy(null);
+  }, []);
+  function stop() {
+    disposeWorker();
+    setJob(null);
   }
   useEffect(
     () => () => {
-      worker.current?.terminate();
+      disposeWorker();
       validityWorker.current?.terminate();
-      if (timeout.current) clearTimeout(timeout.current);
       if (timer.current) clearTimeout(timer.current);
     },
-    [],
+    [disposeWorker],
   );
   useEffect(() => {
     if (!ready || !draft.tiles.length || referencePending) return;
     let cancelled = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let detach: (() => void) | undefined;
     const key = liveKey;
     const id = Math.random();
     const timer = setTimeout(() => {
@@ -506,14 +518,22 @@ export function GymLab({
         validityWorker.current = instance;
         const unavailable = () => {
           if (cancelled) return;
+          cancelled = true;
+          clearTimeout(deadline);
+          detach?.();
           instance.terminate();
           validityWorker.current = null;
           setLive({ key, result: null });
         };
         deadline = setTimeout(unavailable, 8000);
         instance.onerror = unavailable;
+        instance.addEventListener("messageerror", unavailable);
+        detach = () =>
+          instance.removeEventListener("messageerror", unavailable);
         instance.onmessage = ({ data }) => {
-          if (cancelled || data.id !== id) return;
+          if (cancelled || data?.id !== id) return;
+          cancelled = true;
+          detach?.();
           clearTimeout(deadline);
           setLive({
             key,
@@ -533,13 +553,19 @@ export function GymLab({
           })),
         });
       } catch {
-        if (!cancelled) setLive({ key, result: null });
+        if (cancelled) return;
+        clearTimeout(deadline);
+        detach?.();
+        validityWorker.current?.terminate();
+        validityWorker.current = null;
+        setLive({ key, result: null });
       }
     }, 120);
     return () => {
       cancelled = true;
       clearTimeout(timer);
       clearTimeout(deadline);
+      detach?.();
     };
   }, [ready, draft.tiles, words, referencePending, liveKey]);
 
@@ -642,23 +668,12 @@ export function GymLab({
       });
     } else if (input.type === "strategy")
       historySync.record({ type: "strategy-request" });
-    setStrategyProgress(null);
     const attemptId = savedAttempt.current;
     const id = ++serial.current;
-    if (input.type === "strategy")
-      acceptQuick.current = (result) => {
-        if (id !== serial.current) return;
-        stop();
-        showStrategy(result, attemptId);
-      };
-    setBusy(
-      input.type === "generate"
-        ? "Preparing a fresh board…"
-        : input.type === "refresh"
-          ? "Refreshing scores and hints…"
-          : input.type === "check"
-            ? "Checking your move…"
-            : "Thinking…",
+    setJob(
+      input.type === "strategy"
+        ? { kind: "strategy", id, attemptId, quick: null, progress: null }
+        : { kind: input.type },
     );
     setMessage("");
     const failureMessage = (text: string) =>
@@ -688,17 +703,41 @@ export function GymLab({
         fail(
           "The analysis worker could not run. Your current board and tiles have been kept.",
         );
+      instance.addEventListener(
+        "messageerror",
+        () =>
+          fail(
+            "Practice could not read the result. Your board and tiles are kept.",
+          ),
+        { once: true },
+      );
       instance.onmessage = ({ data }) => {
-        if (id !== serial.current || data.id !== id) return;
-        if (data.type === "checkpoint") {
-          setQuickStrategy(data.strategy);
+        if (id !== serial.current) return;
+        if (data?.id !== id || !data.type) return;
+        if (
+          input.type === "strategy" &&
+          (data.type === "checkpoint" || data.type === "progress")
+        ) {
+          setJob((active) => {
+            if (active?.kind !== "strategy" || active.id !== id) return active;
+            return data.type === "checkpoint"
+              ? { ...active, quick: data.strategy ?? null }
+              : { ...active, progress: data.progress ?? null };
+          });
           return;
         }
-        if (data.type === "progress") {
-          setStrategyProgress(data.progress ?? null);
-          setBusy("Thinking…");
-          return;
-        }
+        if (
+          data.type !== "error" &&
+          (data.type !== input.type ||
+            (data.type === "strategy" && !data.strategy) ||
+            (data.type === "check" && !data.grade) ||
+            (data.type === "generate" && !data.puzzle) ||
+            (["refresh", "restore", "generate"].includes(data.type) &&
+              !data.answer))
+        )
+          return fail(
+            "Practice returned an unexpected result. Your board and tiles are kept.",
+          );
         stop();
         if (data.type === "error") {
           setMessage(failureMessage(data.message));
@@ -2314,11 +2353,11 @@ export function GymLab({
         {(busy || message) && (
           <div className="gym-status" role={message ? "alert" : "status"}>
             <div className="gym-status-content">
-              <span>{busy ?? message}</span>
-              {busy === "Thinking…" && (
+              <span>{job ? jobMessages[job.kind] : message}</span>
+              {job?.kind === "strategy" && (
                 <>
-                  <GymStrategyProgress progress={strategyProgress} />
-                  {!quickStrategy && (
+                  <GymStrategyProgress progress={job.progress} />
+                  {!job.quick && (
                     <small>
                       Answer now becomes available after the first comparison is
                       ready.
@@ -2327,13 +2366,15 @@ export function GymLab({
                 </>
               )}
             </div>
-            {busy === "Thinking…" && (
+            {job?.kind === "strategy" && (
               <button
                 className="button light"
-                disabled={!quickStrategy}
-                onClick={() =>
-                  quickStrategy && acceptQuick.current?.(quickStrategy)
-                }
+                disabled={!job.quick}
+                onClick={() => {
+                  if (!job.quick || job.id !== serial.current) return;
+                  stop();
+                  showStrategy(job.quick, job.attemptId);
+                }}
               >
                 Answer now
               </button>
