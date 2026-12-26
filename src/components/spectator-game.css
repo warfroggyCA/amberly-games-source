@@ -168,6 +168,7 @@ body:has(> .spectator-shell) > .error-banner {
   background: transparent;
   color: var(--forest);
   padding: 5px 10px;
+  min-width: 0;
   max-width: 100%;
   min-height: 48px;
   touch-action: manipulation;
@@ -218,7 +219,7 @@ body:has(> .spectator-shell) > .error-banner {
   padding: 0;
   font: inherit;
   min-height: 44px;
-  min-width: 44px;
+  max-width: 100%;
   box-shadow: none;
   cursor: pointer;
   display: flex;
@@ -227,6 +228,7 @@ body:has(> .spectator-shell) > .error-banner {
   min-width: 0;
 }
 .spectator-seat-name {
+  min-width: 0;
   font-size: 18px;
   line-height: 1.1;
   max-width: 100%;
@@ -405,7 +407,7 @@ body:has(> .spectator-shell) > .error-banner {
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.spectator-last-turn strong {
+.spectator-last-turn > strong {
   white-space: nowrap;
   color: var(--forest);
 }
@@ -430,6 +432,8 @@ body:has(> .spectator-shell) > .error-banner {
 }
 .spectator-ranking button > b {
   margin-left: auto;
+  flex: none;
+  white-space: nowrap;
   font-size: 28px;
   font-variant-numeric: tabular-nums;
 }
@@ -770,7 +774,7 @@ body:has(> .spectator-shell) > .error-banner {
   .spectator-last-turn > span {
     max-height: 62px;
   }
-  .spectator-last-turn strong {
+  .spectator-last-turn > strong {
     font-size: 14px;
   }
 }
@@ -992,12 +996,56 @@ body .spectator-game .spectator-seat {
       }
     }
     & .spectator-table {
-      grid-template-rows: 12% 10% 33% 10% 35%;
+      grid-template-rows: 14% 10% 28% 10% 38%;
     }
     & .spectator-selection {
-      max-height: 34%;
+      /* Reserve space below the lower seat even with the clock and Buddy bar. */
+      height: 48px;
+      padding: 2px 4px;
+      align-items: center;
       overflow: auto;
       width: calc((100% - min(100cqh, 100cqw - 240px)) / 2);
+      & > span,
+      & .spectator-last-turn > span {
+        max-height: 100%;
+      }
+      & .spectator-last-turn {
+        height: 100%;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+      }
+      & .spectator-last-divider {
+        display: none;
+      }
+      & .spectator-last-player {
+        display: block;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      & .spectator-live-score {
+        gap: 4px;
+        max-height: 100%;
+        & > span {
+          max-height: 100%;
+          overflow: auto;
+        }
+        & > span strong {
+          font-size: 12px;
+        }
+        & > span small {
+          font-size: 11px;
+          line-height: 1.15;
+        }
+        & > b {
+          flex-direction: column;
+          align-items: center;
+          font-size: 18px;
+          gap: 0;
+        }
+      }
     }
   }
 }

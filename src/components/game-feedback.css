@@ -48,6 +48,12 @@
 .timing-summary td {
   padding: 6px;
 }
+.timing-summary thead th {
+  overflow-wrap: normal;
+}
+.timing-summary td {
+  white-space: nowrap;
+}
 .timing-summary p {
   font-size: 0.85rem;
 }

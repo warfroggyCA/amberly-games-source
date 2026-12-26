@@ -89,22 +89,22 @@ body
     line-height: 1.1;
     justify-content: center;
   }
-  & .board-seat-summary strong {
-    margin-inline-end: 4px;
-  }
   & .board-seat.is-current .viewer-seat-label {
     color: inherit;
   }
   & .board-seat-details {
     min-width: 0;
+    max-width: 100%;
     gap: 2px;
   }
   & .board-seat-summary {
     align-items: center;
+    flex-wrap: nowrap;
     gap: 6px;
     max-width: 100%;
   }
   & .board-seat-summary strong {
+    max-width: 100%;
     font-size: 16px;
   }
   & .board-seat-score {

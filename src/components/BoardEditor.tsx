@@ -40,6 +40,7 @@ import {
   boardPerspective,
   boardDirectionArrow,
   displayedSeat,
+  seatPrefixes,
   boardArrowStep,
 } from "../lib/board-perspective";
 import "./board-perspective.css";
@@ -127,6 +128,7 @@ export function BoardEditor({
   onRequestExtraTiles?: (placements: Placement[]) => void;
 }) {
   const perspective = boardPerspective(game.players, viewerPlayerId);
+  const prefixes = seatPrefixes(game, profiles);
   const [directionPreference] = useState(() =>
     privateTesting ? "auto" : readDirectionPreference(game.id),
   );
@@ -896,7 +898,7 @@ export function BoardEditor({
                 role="group"
                 data-turn-player={p.id}
                 className={`board-seat board-seat-${displayedSeat(p.seat, perspective)} ${p.id === displayCurrentPlayerId && game.status === "active" ? "is-current" : ""}`}
-                aria-label={`${p.name}, ${pointsLabel(displayedScores[p.id])}${p.id === displayCurrentPlayerId && game.status === "active" ? ", current player" : ""}`}
+                aria-label={`${prefixes.has(p.id) ? `Seat ${p.seat + 1} · ` : ""}${p.name}, ${pointsLabel(displayedScores[p.id])}${p.id === displayCurrentPlayerId && game.status === "active" ? ", current player" : ""}`}
               >
                 <span className="board-seat-avatar">
                   <span className={`avatar colour-${p.seat}`}>
@@ -922,6 +924,7 @@ export function BoardEditor({
                 <span className="board-seat-details">
                   <span className="board-seat-summary">
                     <strong>
+                      {prefixes.get(p.id)}
                       <PlayerName
                         player={p}
                         profile={profiles.find(

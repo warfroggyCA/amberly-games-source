@@ -27,9 +27,25 @@ test("refresh restores rack identity, draft, cursor, help and undo", async ({
     page.getByText("Practice saved on this device.", { exact: true }),
   ).toBeVisible();
   await page.reload();
-  await page
-    .getByRole("button", { name: "Resume practice", exact: true })
-    .click();
+  const resume = page.getByRole("button", {
+    name: "Resume practice",
+    exact: true,
+  });
+  const startNew = page.getByRole("button", {
+    name: "Start new practice",
+    exact: true,
+  });
+  await expect(resume).toBeVisible();
+  const initialSize = page.viewportSize()!;
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 667 });
+    const bounds = (await resume.boundingBox())!;
+    const alternative = (await startNew.boundingBox())!;
+    expect(Math.abs(bounds.x - alternative.x)).toBeLessThan(1);
+    expect(Math.abs(bounds.width - alternative.width)).toBeLessThan(1);
+  }
+  await page.setViewportSize(initialSize);
+  await resume.click();
   await expect(board.locator(".is-draft")).toHaveCount(1, { timeout: 25000 });
   await expect.poll(draftIdentity).toBe(placed);
   await expect(page.locator(".gym-hints")).toBeVisible();

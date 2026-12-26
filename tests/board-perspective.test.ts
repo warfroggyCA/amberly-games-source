@@ -4,6 +4,7 @@ import {
   boardDirectionArrow,
   boardPerspective,
   displayedSeat,
+  seatPrefixes,
 } from "../src/lib/board-perspective";
 
 describe("viewer-local board perspective", () => {
@@ -56,4 +57,32 @@ describe("viewer-local board perspective", () => {
       }
     },
   );
+});
+
+it("ties lookalike names to original seats without changing names or saved order", () => {
+  const players = [
+    { id: "a", name: "Alexandre", seat: 3 as const },
+    { id: "b", name: "ALEXANDRA", seat: 0 as const },
+    { id: "c", name: "Val", seat: 2 as const },
+    { id: "d", name: "Casey", seat: 1 as const },
+  ];
+  const profiles = [{ id: "c", name: "Val", nickname: "Alex" }];
+  const game = { players, status: "active" as const };
+  const markers = seatPrefixes(game, profiles);
+  expect(Object.fromEntries(markers)).toEqual({
+    a: "4 · ",
+    b: "1 · ",
+    c: "3 · ",
+  });
+  expect(
+    seatPrefixes({ ...game, players: [...players].reverse() }, profiles),
+  ).toEqual(markers);
+  expect(Object.fromEntries(seatPrefixes(game))).toEqual({
+    a: "4 · ",
+    b: "1 · ",
+  });
+  expect(seatPrefixes({ ...game, status: "finalized" }, profiles)).toEqual(
+    seatPrefixes(game),
+  );
+  expect(players[2].name).toBe("Val");
 });

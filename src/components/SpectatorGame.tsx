@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { currentLiveDraft, type LiveDraft } from "../lib/live-draft";
 import type { SpectatorState } from "../lib/shared-contract";
 import { LETTER_VALUES, premiumAt } from "../domain/board";
+import { RoundScores } from "./RoundScores";
 import { buildRoundRows } from "../lib/round-scores";
 import { spectatorWords, type SpectatorWord } from "../lib/spectator-plays";
 import { Modal } from "./Modal";
@@ -28,7 +29,11 @@ import { useTurnPlayback, TurnAnimation } from "./TurnAnimation";
 import "./tile-appearance.css";
 import "./spectator-game.css";
 
-import { boardPerspective, displayedSeat } from "../lib/board-perspective";
+import {
+  boardPerspective,
+  displayedSeat,
+  seatPrefixes,
+} from "../lib/board-perspective";
 import "./board-perspective.css";
 import type { CSSProperties } from "react";
 
@@ -61,6 +66,7 @@ export function SpectatorGame({
 }) {
   // Viewer perspective rearranges seats only; the shared board stays canonical.
   const perspective = boardPerspective(game.players, viewerPlayerId);
+  const prefixes = seatPrefixes(game, profiles);
   const livePlayback = useTurnPlayback(game);
   const playback = replayPlayback ?? livePlayback;
   const provisional = currentLiveDraft(liveDraft, game);
@@ -365,10 +371,11 @@ export function SpectatorGame({
                   type="button"
                   className="spectator-seat-copy"
                   aria-pressed={isSelected}
-                  aria-label={`${player.name}, ${pointsLabel(displayScores[player.id])}${isCurrent ? `, ${replayPlayback ? turnText.toLowerCase() : "playing now"}` : ""}${isLeader ? `, ${leaderLabel.toLowerCase()}` : ""}. Highlight their words`}
+                  aria-label={`${prefixes.has(player.id) ? `Seat ${player.seat + 1} · ` : ""}${player.name}, ${pointsLabel(displayScores[player.id])}${isCurrent ? `, ${replayPlayback ? turnText.toLowerCase() : "playing now"}` : ""}${isLeader ? `, ${leaderLabel.toLowerCase()}` : ""}. Highlight their words`}
                   onClick={() => pickPlayer(player.id)}
                 >
                   <strong className="spectator-seat-name" title={player.name}>
+                    {prefixes.get(player.id)}
                     <PlayerName
                       player={player}
                       profile={profiles.find(
@@ -544,7 +551,10 @@ export function SpectatorGame({
             className={`spectator-live-score ${provisional.valid ? "is-valid" : "needs-check"}`}
           >
             <span>
-              <strong>{nameOf(provisional.playerId)} is placing tiles</strong>
+              <strong>
+                {prefixes.get(provisional.playerId)}
+                {nameOf(provisional.playerId)} is placing tiles
+              </strong>
               <small>
                 Provisional · not recorded
                 {provisional.valid ? "" : " · checking"}
@@ -586,7 +596,14 @@ export function SpectatorGame({
               {statusText && (
                 <strong className="spectator-game-status">{statusText}</strong>
               )}
-              Last: {nameOf(last.playerId)} ·{" "}
+              <span className="spectator-last-player">
+                Last: {prefixes.get(last.playerId)}
+                {nameOf(last.playerId)}
+              </span>
+              <span aria-hidden="true" className="spectator-last-divider">
+                {" "}
+                ·
+              </span>{" "}
               {last.words.map((w) => w.word).join(" + ") || last.type}
               {last.source === "assisted" ? " · Assisted" : ""}
             </span>
@@ -652,7 +669,11 @@ export function SpectatorGame({
                       : crown?.playerId === p.id) && <CrownIcon />}
                   </span>
                   <span>
-                    <strong>{p.name}</strong>
+                    <strong>
+                      {prefixes.has(p.id) && "Seat "}
+                      {prefixes.get(p.id)}
+                      {p.name}
+                    </strong>
                     <small>
                       {game.status === "active" && p.id === game.currentPlayerId
                         ? replayPlayback
@@ -706,32 +727,36 @@ export function SpectatorGame({
           {confirmation}
           <details className="spectator-history">
             <summary>Rounds and turn history</summary>
-            <div className="table-overflow">
-              <table>
-                <caption>Round scores</caption>
-                <thead>
-                  <tr>
-                    <th>Round</th>
+            <RoundScores>
+              <caption>Round scores</caption>
+              <thead>
+                <tr>
+                  <th>Round</th>
+                  {game.players.map((p) => (
+                    <th key={p.id} scope="col">
+                      <span>
+                        {prefixes.has(p.id) && "Seat "}
+                        {prefixes.get(p.id)}
+                        {p.name}
+                      </span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.round}>
+                    <th>{row.round}</th>
                     {game.players.map((p) => (
-                      <th key={p.id}>{p.name}</th>
+                      <td key={p.id}>
+                        {row.cells.find((cell) => cell.playerId === p.id)
+                          ?.value ?? "—"}
+                      </td>
                     ))}
                   </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.round}>
-                      <th>{row.round}</th>
-                      {game.players.map((p) => (
-                        <td key={p.id}>
-                          {row.cells.find((cell) => cell.playerId === p.id)
-                            ?.value ?? "—"}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </RoundScores>
             <ol>
               {game.turns.map((turn) => (
                 <li key={turn.id}>

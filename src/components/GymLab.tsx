@@ -1403,11 +1403,7 @@ export function GymLab({
                   </p>
                 </fieldset>
                 <button
-                  className={
-                    recovery.saved
-                      ? "button light gym-new-practice"
-                      : "button primary"
-                  }
+                  className={recovery.saved ? "button light" : "button primary"}
                   disabled={
                     !!busy ||
                     !catalogLoaded ||

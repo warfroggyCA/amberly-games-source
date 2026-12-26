@@ -2095,6 +2095,7 @@ export function ScorerApp({
                             </p>
                             <RoundTable
                               game={game}
+                              profiles={state.data.players}
                               cumulative={cumulative}
                               onTurn={openTurn}
                             />
