@@ -192,6 +192,21 @@ test("shared hub opens history, existing people and equipment without replacing 
   await expect(
     page.getByRole("heading", { name: "What are we playing?", exact: true }),
   ).toBeVisible();
+  const shortcut = page
+    .getByRole("region", { name: "Crokinole", exact: true })
+    .getByRole("button", { name: "Resume game", exact: true });
+  await expect(shortcut).toHaveAccessibleDescription(
+    /Doug vs Erin.*No rounds yet.*Cumulative Round Totals/i,
+  );
+  const recent = page
+    .locator(".hub-recent-game")
+    .filter({ hasText: "Doug vs Erin" });
+  await expect(recent.locator("time")).toHaveAttribute(
+    "datetime",
+    fixture.game().definition.createdAt,
+  );
+  await expect(recent).toContainText("No rounds yet");
+  await fitsWidth(page);
   await page.screenshot({
     path: testInfo.outputPath("amberly-games-hub.png"),
     fullPage: false,

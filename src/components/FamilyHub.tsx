@@ -36,6 +36,8 @@ import {
 import type { CrokinoleOperation } from "../lib/crokinole-contract";
 import { hasPermission } from "../lib/member-permissions";
 import { CrokinoleApp } from "./crokinole/CrokinoleApp";
+import { SCORING_LABELS } from "./crokinole/CrokinoleSetup";
+import type { CrokinoleGame } from "../domain/crokinole";
 import { CrokinoleDefaultsSettings } from "./crokinole/CrokinoleDefaultsSettings";
 import { ColourSettings } from "./crokinole/ColourSettings";
 import { TileSetSettings } from "./TileSetSettings";
@@ -69,6 +71,50 @@ function actionLabel(operation: AdminReview["operation"], active: boolean) {
         ? "Uphold concern"
         : "Dismiss concern";
   }
+}
+
+// Keep the shortcut and the full list identifiable even during a rematch.
+// Format locally only once an authenticated client has loaded the games.
+function gameStarts(games: readonly { definition: { createdAt: string } }[]) {
+  const minutes = new Map<number, number>();
+  const minute = (date: string) => Math.floor(Date.parse(date) / 60_000);
+  const formats = new Map<boolean, Intl.DateTimeFormat>();
+  for (const { definition } of games) {
+    const key = minute(definition.createdAt);
+    minutes.set(key, (minutes.get(key) ?? 0) + 1);
+  }
+  return (createdAt: string) => {
+    const date = new Date(createdAt);
+    if (!Number.isFinite(date.getTime())) return null;
+    const seconds = (minutes.get(minute(createdAt)) ?? 0) > 1;
+    let format = formats.get(seconds);
+    if (!format) {
+      format = new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        second: seconds ? "2-digit" : undefined,
+      });
+      formats.set(seconds, format);
+    }
+    return <time dateTime={createdAt}>{format.format(date)}</time>;
+  };
+}
+function scrabbleTable(g: SharedState["games"][number]) {
+  return g.players.map((p) => playerDisplayName(p)).join(" vs ");
+}
+function crokinoleTable(g: CrokinoleGame) {
+  return g.definition.participants.map((p) => p.name).join(" vs ");
+}
+function progressLabel(count: number, unit: "turn" | "round") {
+  return count
+    ? `${count} ${unit}${count === 1 ? "" : "s"}`
+    : `No ${unit}s yet`;
+}
+function scrabbleProgress(g: SharedState["games"][number]) {
+  return `${progressLabel(g.turns.length, "turn")} · ${g.definition.wordBuddy ? "Word Buddy" : "Classic"}`;
 }
 
 export function FamilyHub({
@@ -488,6 +534,10 @@ export function FamilyHub({
         b.id.localeCompare(a.id),
     );
   const resumeScrabble = unfinishedScrabble[0];
+  const scrabbleStart = gameStarts(
+    pathname === "/family" ? unfinishedScrabble : [],
+  );
+  const crokinoleStart = gameStarts(pathname === "/family" ? visibleGames : []);
   const openScrabble = (id: string) =>
     sharedStore
       .openGame(id)
@@ -1013,7 +1063,7 @@ export function FamilyHub({
             <h1 tabIndex={-1}>What are we playing?</h1>
             <PlayTiles compact loading />
           </div>
-          <div className="hub-games">
+          <div className="hub-games hub-family-choices">
             <section
               className="hub-game"
               aria-labelledby="lobby-scrabble-title"
@@ -1030,41 +1080,59 @@ export function FamilyHub({
               </div>
               <div>
                 <h2 id="lobby-scrabble-title">Scrabble</h2>
-                <p>Words, rounds and family records.</p>
-                <div className="hub-actions">
+                {resumeScrabble ? (
+                  <p id="scrabble-current" className="hub-current">
+                    <strong>{scrabbleTable(resumeScrabble)}</strong>{" "}
+                    {resumeScrabble.status === "paused"
+                      ? "Paused · "
+                      : resumeScrabble.pendingEnd
+                        ? "Final review · "
+                        : ""}
+                    {scrabbleProgress(resumeScrabble)}
+                    {shared.gameAccess[resumeScrabble.id]?.mode === "practice"
+                      ? " · Private test"
+                      : ""}
+                    {unfinishedScrabble.length > 1 &&
+                      scrabbleStart(resumeScrabble.definition.createdAt)}
+                  </p>
+                ) : (
+                  <p>Words, rounds and family records.</p>
+                )}
+              </div>
+              <div className="hub-actions">
+                {resumeScrabble && (
                   <button
-                    type="button"
-                    className="button light hub-standings-button"
-                    aria-label="Standings for Scrabble"
-                    onClickCapture={(event) => {
-                      event.stopPropagation();
-                      void navigate("/family/history?standings=scrabble");
-                    }}
+                    className="button primary"
+                    aria-describedby="scrabble-current"
+                    onClick={() => void openScrabble(resumeScrabble.id)}
                   >
-                    Standings
+                    {shared.gameAccess[resumeScrabble.id]?.scorerUserId ===
+                    userId
+                      ? "Resume game"
+                      : "View current game"}
                   </button>
-                  {resumeScrabble && (
-                    <button
-                      className="button primary"
-                      onClick={() => void openScrabble(resumeScrabble.id)}
-                    >
-                      {shared.gameAccess[resumeScrabble.id]?.scorerUserId ===
-                      userId
-                        ? "Resume game"
-                        : "View current game"}
-                    </button>
-                  )}
-                  <button
-                    className={`button ${resumeScrabble ? "light" : "primary"}`}
-                    disabled={
-                      !hasPermission(shared.member, "startGames") ||
-                      !hasPermission(shared.member, "scoreGames")
-                    }
-                    onClick={() => void navigate("/family/scrabble?view=new")}
-                  >
-                    Start game
-                  </button>
-                </div>
+                )}
+                <button
+                  className={`button ${resumeScrabble ? "light" : "primary"}`}
+                  disabled={
+                    !hasPermission(shared.member, "startGames") ||
+                    !hasPermission(shared.member, "scoreGames")
+                  }
+                  onClick={() => void navigate("/family/scrabble?view=new")}
+                >
+                  Start game
+                </button>
+                <button
+                  type="button"
+                  className="button light hub-standings-button"
+                  aria-label="Standings for Scrabble"
+                  onClickCapture={(event) => {
+                    event.stopPropagation();
+                    void navigate("/family/history?standings=scrabble");
+                  }}
+                >
+                  Standings
+                </button>
               </div>
             </section>
             <section
@@ -1080,55 +1148,69 @@ export function FamilyHub({
               </div>
               <div>
                 <h2 id="lobby-crokinole-title">Crokinole</h2>
-                <p>Singles, doubles and family rounds.</p>
-                <div className="hub-actions">
+                {resumeCroke ? (
+                  <p id="crokinole-current" className="hub-current">
+                    <strong>{crokinoleTable(resumeCroke)}</strong>{" "}
+                    {progressLabel(resumeCroke.rounds.length, "round")} ·{" "}
+                    {SCORING_LABELS[resumeCroke.definition.scoringMode]}
+                    {resumeCroke.definition.mode === "practice"
+                      ? " · Private test"
+                      : ""}
+                    {visibleGames.some(
+                      (g) => g !== resumeCroke && g.status === "active",
+                    ) && crokinoleStart(resumeCroke.definition.createdAt)}
+                  </p>
+                ) : (
+                  <p>Singles, doubles and family rounds.</p>
+                )}
+              </div>
+              <div className="hub-actions">
+                {resumeCroke && (
                   <button
-                    type="button"
-                    className="button light hub-standings-button"
-                    aria-label="Standings for Crokinole"
-                    onClickCapture={(event) => {
-                      event.stopPropagation();
-                      void navigate("/family/history?standings=crokinole");
-                    }}
+                    className="button primary"
+                    aria-describedby="crokinole-current"
+                    onClick={() =>
+                      void navigate(
+                        `/family/crokinole/${resumeCroke.definition.id}`,
+                      )
+                    }
                   >
-                    Standings
+                    {state.access[resumeCroke.definition.id]?.scorerUserId ===
+                    userId
+                      ? "Resume game"
+                      : "View current game"}
                   </button>
-                  {resumeCroke && (
+                )}
+                {state.creationEnabled &&
+                  hasPermission(shared.member, "startGames") &&
+                  hasPermission(shared.member, "scoreGames") && (
                     <button
-                      className="button primary"
+                      className={`button ${resumeCroke ? "light" : "primary"}`}
                       onClick={() =>
-                        void navigate(
-                          `/family/crokinole/${resumeCroke.definition.id}`,
-                        )
+                        resumeCroke
+                          ? setNewGameConfirm(true)
+                          : void navigate("/family/crokinole/new")
                       }
                     >
-                      {state.access[resumeCroke.definition.id]?.scorerUserId ===
-                      userId
-                        ? "Resume game"
-                        : "View current game"}
+                      Start game
                     </button>
                   )}
-                  {state.creationEnabled &&
-                    hasPermission(shared.member, "startGames") &&
-                    hasPermission(shared.member, "scoreGames") && (
-                      <button
-                        className={`button ${resumeCroke ? "light" : "primary"}`}
-                        onClick={() =>
-                          resumeCroke
-                            ? setNewGameConfirm(true)
-                            : void navigate("/family/crokinole/new")
-                        }
-                      >
-                        Start game
-                      </button>
-                    )}
-                  {!state.creationEnabled && (
-                    <span>
-                      Crokinole changes are paused. Saved games remain
-                      available.
-                    </span>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  className="button light hub-standings-button"
+                  aria-label="Standings for Crokinole"
+                  onClickCapture={(event) => {
+                    event.stopPropagation();
+                    void navigate("/family/history?standings=crokinole");
+                  }}
+                >
+                  Standings
+                </button>
+                {!state.creationEnabled && (
+                  <span>
+                    Crokinole changes are paused. Saved games remain available.
+                  </span>
+                )}
               </div>
             </section>
             {gymEnabled && (
@@ -1147,9 +1229,11 @@ export function FamilyHub({
                     className="hub-recent-game"
                     onClick={() => void openScrabble(g.id)}
                   >
-                    <strong>
-                      {g.players.map((p) => playerDisplayName(p)).join(" vs ")}
-                    </strong>
+                    <strong>{scrabbleTable(g)}</strong>
+                    <span className="hub-progress">
+                      <span>{scrabbleProgress(g)}</span>
+                      {scrabbleStart(g.definition.createdAt)}
+                    </span>
                     <span>
                       {g.status === "paused"
                         ? "Paused"
@@ -1187,14 +1271,18 @@ export function FamilyHub({
                         void navigate(`/family/crokinole/${g.definition.id}`)
                       }
                     >
-                      <strong>
-                        {g.definition.participants
-                          .map((p) => p.name)
-                          .join(" vs ")}
-                      </strong>
+                      <strong>{crokinoleTable(g)}</strong>
+                      <span className="hub-progress">
+                        <span>{progressLabel(g.rounds.length, "round")}</span>
+                        {crokinoleStart(g.definition.createdAt)}
+                      </span>
                       <span>
-                        {g.status.replaceAll("_", " ")} · {g.rounds.length}{" "}
-                        rounds
+                        {g.status === "active"
+                          ? "In progress"
+                          : g.status === "ended_early"
+                            ? "Ended early"
+                            : "Completed"}{" "}
+                        · {SCORING_LABELS[g.definition.scoringMode]}
                         {g.definition.mode === "practice"
                           ? " · Private test"
                           : ""}

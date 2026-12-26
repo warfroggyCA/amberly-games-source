@@ -126,3 +126,77 @@ for (const viewerId of [ownerId, otherId]) {
     expect(JSON.stringify(fixture.family.games)).toBe(saved);
   });
 }
+
+test("simultaneous games with the same players have identifiable shortcuts and separate targets", async ({
+  page,
+}) => {
+  const fixture = await installFixture(page);
+  const early = game("first-table", "2026-12-24T21:03:04Z", "Doug");
+  const later = game("second-table", "2026-12-24T21:03:50Z", "Doug");
+  const move = applyCommand(
+    early,
+    { type: "pass", id: "first-pass", expectedRevision: 0 },
+    testLexicon,
+  );
+  if (!move.ok) throw Error(move.error.message);
+  fixture.family.games = [move.game, later];
+  for (const g of fixture.family.games)
+    fixture.family.gameAccess[g.id] = {
+      scorerUserId: otherId,
+      deviceId: "test-device",
+      generation: 1,
+      mode: "confirmed",
+      recordsEligible: false,
+      protests: [],
+      approvals: [],
+      canScore: false,
+    };
+  const read: string[] = [];
+  await page.route(/\/api\/family(?:\?.*)?$/, (route) => {
+    expect(route.request().method()).toBe("GET");
+    const id = new URL(route.request().url()).searchParams.get("gameId");
+    if (id) read.push(id);
+    return route.fulfill({ json: fixture.family });
+  });
+  await page.route("**/api/family/draft*", (route) =>
+    route.fulfill({ json: { draft: null } }),
+  );
+  await page.goto("/family");
+  const list = page.getByRole("region", { name: "Unfinished Scrabble games" });
+  const entries = list.getByRole("button");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText("Doug vs Erin");
+  await expect(entries.last()).toContainText("Doug vs Erin");
+  await expect(entries.first()).toContainText("No turns yet");
+  await expect(entries.last()).toContainText("1 turn · Classic");
+  const starts = await list.locator("time").allTextContents();
+  expect(new Set(starts).size).toBe(2);
+  await expect(
+    page.getByRole("button", { name: "View current game", exact: true }),
+  ).toHaveAccessibleDescription(/Doug vs Erin.*No turns yet/);
+  await expect(page).toHaveTitle(/Amberly Games/);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const current = page.getByRole("button", {
+    name: "View current game",
+    exact: true,
+  });
+  const card = page.getByRole("region", { name: "Scrabble", exact: true });
+  const bounds = await current.boundingBox();
+  expect(bounds!.height).toBeGreaterThanOrEqual(44);
+  expect(bounds!.width).toBeGreaterThanOrEqual(230);
+  expect((await card.getByRole("button").first().innerText()).trim()).toBe(
+    "View current game",
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      ),
+    )
+    .toBeLessThanOrEqual(1);
+  await entries.filter({ hasText: "1 turn" }).click();
+  await expect(page).toHaveURL(/\/family\/scrabble\?view=play$/);
+  expect(read.at(-1)).toBe(early.id);
+});
