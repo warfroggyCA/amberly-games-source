@@ -8,7 +8,7 @@ import {
   isTileSupply,
   type TileSupply,
 } from "../src/domain/board";
-import { scoreMove } from "../src/domain/scoring";
+import { prepareMoveScorer, scoreMove } from "../src/domain/scoring";
 import type {
   Board,
   Letter,
@@ -126,6 +126,66 @@ describe("independently calculated scoring fixtures", () => {
     expect(result.newTileCount).toBe(2);
     expect(result.words).toHaveLength(1);
     expect(countUnplayed(result.board)["?"]).toBe(0);
+  });
+});
+
+describe("scoring several candidates on one board", () => {
+  it("keeps the reviewed board and supply independent of inputs, later calls and rejected moves", () => {
+    const board = played(createBoard(), place("AT")).map((row) => [...row]);
+    const supply = { ...LETTER_COUNTS, "?": 1, Q: 0 };
+    const position = prepareMoveScorer(board, reference, 2, supply);
+    if (!position.ok) throw new Error(position.error.message);
+    const cross = place("TA", 8, 7);
+    const expected = scoreMove(board, cross, reference, 2, supply);
+    const next = place("TA", 8, 7, [0]);
+    const expectedBlank = scoreMove(board, next, reference, 2, supply);
+    board[7][7] = null;
+    supply["?"] = 2;
+    const first = success(position.score(cross));
+    expect(first).toEqual(expected);
+    expect(first.score).toBe(8);
+    expect(first.words.map((w) => w.word)).toEqual(["TA", "AT", "TA"]);
+    const preserved = structuredClone(first);
+    // Neither a rejection nor a successful blank play may use up tiles for the next alternative.
+    error(position.score(place("TA", 8, 7, [0, 1])), "INVALID_INVENTORY");
+    error(position.score(place("QQ", 8, 7)), "INVALID_INVENTORY");
+    error(position.score(place("CAT", 8, 7)), "TOO_MANY_TILES");
+    error(position.score(place("TA", 7, 7)), "OCCUPIED_SQUARE");
+    const blank = success(position.score(next));
+    expect(blank).toEqual(expectedBlank);
+    expect(blank.score).toBe(6);
+    expect(position.score(next)).toEqual(expectedBlank);
+    expect(position.score(cross)).toEqual(expected);
+    expect(first).toEqual(preserved);
+    expect(first.board[8]).not.toBe(blank.board[8]);
+    expect(first.board[7]).toBe(blank.board[7]);
+    expect(Object.isFrozen(first.board)).toBe(true);
+    expect(
+      first.board.every(
+        (row) =>
+          Object.isFrozen(row) && row.every((t) => !t || Object.isFrozen(t)),
+      ),
+    ).toBe(true);
+    expect(Object.isFrozen(position.unplayed)).toBe(true);
+    expect(position.unplayed["?"]).toBe(1);
+    expect(board[7][7]).toBeNull();
+  });
+  it("rechecks the dictionary on every placement and keeps the original position after a failure", () => {
+    const lookup = { ...reference };
+    const position = prepareMoveScorer(createBoard(), lookup, 7);
+    if (!position.ok) throw new Error(position.error.message);
+    const play = place("READING", 7, 7, [4], "down");
+    const first = success(position.score(play));
+    expect([first.score, first.bingo]).toEqual([66, 50]);
+    lookup.has = () => false;
+    error(position.score(play), "INVALID_WORD");
+    lookup.has = () => {
+      throw new Error("Unavailable");
+    };
+    error(position.score(play), "DICTIONARY_UNAVAILABLE");
+    lookup.has = reference.has;
+    expect(position.score(play)).toEqual(first);
+    expect(position.board).toEqual(createBoard());
   });
 });
 
