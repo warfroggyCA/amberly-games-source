@@ -187,6 +187,21 @@ function PrivateCoaching({
       setError(e instanceof Error ? e.message : "Check the rack.");
     }
   }
+  const actualChoice = useRef<HTMLButtonElement>(null);
+  const reviewError = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const target = error
+      ? reviewError.current
+      : answer
+        ? actualChoice.current
+        : null;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target
+      .closest(".coaching-options")
+      ?.scrollIntoView({ block: "start", inline: "nearest" });
+    if (error) target.scrollIntoView({ block: "nearest" });
+  }, [answer, error]);
   const selectedMove =
     validPosition && (choice < 0 ? validPosition.turn : answer?.best[choice]);
   return (
@@ -213,9 +228,8 @@ function PrivateCoaching({
         >
           <div className="turn-coaching">
             <p>
-              Use your own device. Racks stay only in this page’s memory:
-              reload, closing the page or changing devices loses them. Nothing
-              is synchronized. A shared screen is not private.
+              Use your own screen. Your rack stays in this page’s memory.
+              Reloading or closing the page clears it.
             </p>
             <label className="field">
               Your seat
@@ -445,11 +459,13 @@ function PrivateCoaching({
                     )}
                     <div
                       className="coaching-options"
+                      role="group"
                       aria-label="Move comparison"
                     >
                       <button
                         className="button light"
                         aria-pressed={choice === -1}
+                        ref={actualChoice}
                         onClick={() => setChoice(-1)}
                       >
                         Actual {validPosition.turn.type} ·{" "}
@@ -465,20 +481,26 @@ function PrivateCoaching({
                           >
                             {scoreMedal(move.score, answer)} · {move.score}{" "}
                             points
+                            {answer.histogram[i]?.count > 1 && (
+                              <small>
+                                {answer.histogram[i].count} tied placements
+                              </small>
+                            )}
                           </button>
                         ))}
                     </div>
                     {answer?.status === "complete" &&
+                      answer.best.length > 0 &&
                       validPosition.turn.type === "play" && (
                         <p>
                           {validPosition.turn.score === answer.best[0]?.score
                             ? "Your recorded move matched the highest placement score."
-                            : `Highest placement: ${answer.best[0]?.score ?? 0} points. Your recorded move: ${validPosition.turn.score} points.`}
+                            : `Highest placement ${answer.best[0].score} points · Recorded play ${validPosition.turn.score} points`}
                         </p>
                       )}
                     {selectedMove && (
                       <>
-                        <p>
+                        <p aria-live="polite">
                           {selectedMove.words
                             .map((w) => `${w.word} (${w.score})`)
                             .join(" + ")}
@@ -493,20 +515,24 @@ function PrivateCoaching({
                     {answer && (
                       <p role="status">
                         {answer.status === "complete"
-                          ? `${answer.totalMoves} legal placements checked. ${answer.best.length ? "Medals represent distinct score tiers; tied scores share a medal." : "No legal placement found."}`
+                          ? `${answer.totalMoves} legal placements checked. ${answer.best.length ? "Each medal shows one example at that score. Tied plays share a medal." : "No legal placement found."}`
                           : answer.message}
                       </p>
                     )}
                     <p>
-                      These are score leaders, not proven strategic optima.
-                      Passing or exchanging can be a strategic choice.
+                      Medals rank points for this turn. Keeping a better rack,
+                      passing or exchanging may win more points later.
                     </p>
                   </>
                 )}
               </>
             )}
             {busy && <p role="status">Preparing your private review…</p>}
-            {error && <p role="alert">{error}</p>}
+            {error && (
+              <p role="alert" tabIndex={-1} ref={reviewError}>
+                {error}
+              </p>
+            )}
           </div>
         </Modal>
       )}

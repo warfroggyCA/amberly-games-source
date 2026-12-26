@@ -49,7 +49,9 @@ invented refills. Manual full pre-turn entry always remains available.
 
 A dedicated browser worker uses the existing placement solver and the same
 histogram/distinct-score accumulator as Gym. Gold, silver and bronze are distinct
-score tiers, with ties sharing a medal. Fewer than three tiers is valid. Only a
+score tiers. Each button shows one representative and reports the number of tied
+placements when there are several. After a search the recorded turn receives
+focus and the comparison scrolls into view. Fewer than three tiers is valid. Only a
 complete search certifies medals or a maximum. The worker is bounded to two million
 search states and 30 seconds, and is terminated on cancellation, closing, navigation,
 backgrounding, seat changes or revision changes. No analysis records a pass or game

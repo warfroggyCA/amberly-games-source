@@ -121,7 +121,13 @@ test("guest privately compares the original turn with distinct medals; reload lo
   await page
     .getByRole("button", { name: "Review this turn", exact: true })
     .click();
-  await expect(page.getByRole("button", { name: /^gold ·/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^gold ·/ })).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: /^Actual play/ }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole("group", { name: "Move comparison" }),
+  ).toContainText("tied placements");
   await expect(page.getByRole("button", { name: /^silver ·/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^bronze ·/ })).toBeVisible();
   await expect(page.locator(".coaching-board .fresh")).toHaveCount(3);

@@ -963,7 +963,11 @@ export function BoardEditor({
                             type="button"
                             role="gridcell"
                             aria-label={`${label}${exhausted ? ". No physical tiles left; use a blank or check tiles." : ""}`}
-                            aria-description={wordFeedback?.label}
+                            aria-describedby={
+                              wordFeedback
+                                ? `${titleId}-word-${r}-${c}`
+                                : undefined
+                            }
                             aria-invalid={exhausted || undefined}
                             aria-selected={selected}
                             tabIndex={
@@ -987,6 +991,11 @@ export function BoardEditor({
                                 className={`letter-tile ${shown.blank ? "blank-tile" : ""}${wordFeedback ? ` word-${wordFeedback.state}` : ""}`}
                                 title={wordFeedback?.label}
                               >
+                                {wordFeedback && (
+                                  <span hidden id={`${titleId}-word-${r}-${c}`}>
+                                    {wordFeedback.label}
+                                  </span>
+                                )}
                                 <WordDirectionMarkers feedback={wordFeedback} />
                                 <b>{shown.letter}</b>
                                 <small>
