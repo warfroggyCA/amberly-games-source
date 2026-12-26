@@ -16,6 +16,8 @@ export function ExtraTiles({
   game,
   placements,
   busy,
+  accountId,
+  blocked = false,
   error,
   onClose,
   onSave,
@@ -23,12 +25,15 @@ export function ExtraTiles({
   game: GameState;
   placements: Placement[];
   busy: boolean;
+  accountId?: string;
+  blocked?: boolean;
   error: string | null;
   onClose: () => void;
   onSave: (command: Extension) => Promise<void>;
 }) {
   const [reason, setReason] = useState("Our set contains extra tiles");
-  const [scorer, setScorer] = useState("");
+  const [name, setScorer] = useState("");
+  const scorer = accountId ?? name;
   const supply = getTileSupply(game);
   const used: Record<string, number> = {};
   for (const tile of [
@@ -45,7 +50,7 @@ export function ExtraTiles({
   );
   const extra = Object.values(additions).reduce((sum, n) => sum + n, 0);
   return (
-    <Modal title="Use extra tiles?" onClose={onClose}>
+    <Modal title="Use extra tiles?" onClose={onClose} dismissible={!busy}>
       <p>
         {Object.entries(additions)
           .map(
@@ -61,7 +66,7 @@ export function ExtraTiles({
           {getTileTotal(game)} to {getTileTotal(game) + extra} tiles
         </strong>
         . Confirm your physical set contains those extra tiles. The bag estimate
-        increases by {extra}; you can check the actual counts afterward.
+        increases by {extra}. You can check the actual counts afterward.
       </p>
       <p className="inline-message">
         This game will be marked nonstandard and excluded from player records.
@@ -70,7 +75,14 @@ export function ExtraTiles({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!busy && extra > 0)
+          if (
+            !busy &&
+            !blocked &&
+            extra > 0 &&
+            reason.trim() &&
+            scorer.trim() &&
+            getTileTotal(game) + extra <= 200
+          )
             await onSave({
               type: "extend-supply",
               additions,
@@ -87,22 +99,25 @@ export function ExtraTiles({
             maxLength={200}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            disabled={busy}
+            disabled={busy || blocked}
           />
         </label>
-        <label className="field">
-          Scorer name
-          <input
-            required
-            maxLength={60}
-            value={scorer}
-            onChange={(e) => setScorer(e.target.value)}
-            disabled={busy}
-          />
-        </label>
+        {!accountId && (
+          <label className="field">
+            Scorer name
+            <input
+              required
+              maxLength={60}
+              value={scorer}
+              onChange={(e) => setScorer(e.target.value)}
+              disabled={busy || blocked}
+            />
+          </label>
+        )}
         <p className="muted">
-          This local preview records the name you enter. Check the board first:
-          after changing the set, Undo can reverse later turns only.
+          {accountId ? "Your signed-in account" : "The name you enter"} will be
+          recorded with this change. Once you change the tile set, you can only
+          undo later turns.
         </p>
         {error && (
           <p className="inline-message" role="alert">
@@ -110,13 +125,19 @@ export function ExtraTiles({
           </p>
         )}
         <div className="dialog-actions">
-          <button className="button light" type="button" onClick={onClose}>
+          <button
+            className="button light"
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+          >
             Keep standard set
           </button>
           <button
             className="button primary"
             disabled={
               busy ||
+              blocked ||
               !extra ||
               !scorer.trim() ||
               !reason.trim() ||

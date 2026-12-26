@@ -256,7 +256,7 @@ test("timed ending count correction requires complete audited counts and restore
   const f = await fixture(page, { corrected: true });
   const counts = await openCounts(page);
   await counts.getByLabel("Doug actual rack count").fill("0");
-  await expect(counts).toContainText("1 tiles are unaccounted for");
+  await expect(counts).toContainText("1 tile is unaccounted for");
   const save = counts.getByRole("button", { name: "Save count correction" });
   await expect(save).toBeDisabled();
   await counts.getByLabel("Erin actual rack count").fill("7");
@@ -264,8 +264,8 @@ test("timed ending count correction requires complete audited counts and restore
   await counts
     .getByLabel("Reason for the correction")
     .fill("Recounted the physical racks");
-  await expect(save).toBeDisabled();
-  await counts.getByLabel("Scorer name").fill("Doug");
+  await expect(counts.getByLabel("Scorer name")).toHaveCount(0);
+  await expect(counts).toContainText("your signed-in account");
   await expect(save).toBeEnabled();
   await save.click();
   await expect.poll(() => f.game().pendingEnd).toBe("natural");
@@ -311,7 +311,7 @@ test("correcting a tile still in the bag clears natural ending and gives no goin
   await counts
     .getByLabel("Reason for the correction")
     .fill("One E is still in the bag");
-  await counts.getByLabel("Scorer name").fill("Doug");
+  await expect(counts.getByLabel("Scorer name")).toHaveCount(0);
   await counts.getByRole("button", { name: "Save count correction" }).click();
   await expect(counts).toHaveCount(0);
   expect(f.game().pendingEnd).toBeNull();
@@ -338,4 +338,81 @@ test("correcting a tile still in the bag clears natural ending and gives no goin
       erin: { deduction: 4, transfer: 0 },
     },
   });
+});
+
+test("an open ending cannot carry final consent across a scorer handoff", async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  const counts = await openCounts(page);
+  await counts
+    .getByRole("button", { name: "Continue to ending review" })
+    .click();
+  const ending = page.getByRole("dialog", { name: "Review the ending" });
+  const rack = ending.getByLabel("Erin remaining tiles", { exact: true });
+  await rack.fill("EEEEE??");
+  const confirm = ending.getByRole("button", {
+    name: "Confirm final results",
+    exact: true,
+  });
+  await expect(confirm).toBeEnabled();
+  f.family.gameAccess[f.game().id].generation++;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(ending).toContainText("Check the table again");
+  await expect(confirm).toBeDisabled();
+  await expect(rack).toHaveValue("EEEEE??");
+  expect(f.requests).toHaveLength(0);
+  await ending.getByRole("button", { name: "Return to game" }).click();
+  await openCounts(page);
+  await counts
+    .getByRole("button", { name: "Continue to ending review" })
+    .click();
+  await expect(rack).toHaveValue("");
+  await rack.fill("EEEEE??");
+  await confirm.click();
+  await expect.poll(() => f.requests.length).toBe(1);
+  assertNaturalResult(f.game());
+});
+test("counts preserve the typed correction and block saving if a newer revision arrives", async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  const counts = await openCounts(page);
+  await counts.getByLabel("Doug actual rack count").fill("1");
+  await counts.getByLabel("Erin actual rack count").fill("6");
+  const reason = counts.getByLabel("Reason for the correction");
+  await reason.fill("Review this recount");
+  await expect(counts.getByLabel("Scorer name")).toHaveCount(0);
+  const save = counts.getByRole("button", { name: "Save count correction" });
+  await expect(save).toBeEnabled();
+  const earlier = f.game();
+  const changed = applyCommand(
+    earlier,
+    {
+      type: "reconcile",
+      id: "another-count",
+      expectedRevision: earlier.revision,
+      rackCounts: { doug: 0, erin: 6 },
+      bagCount: 1,
+      reason: "An earlier recount",
+      recordedBy: "Other device",
+      recordedAt: "2026-09-25T12:00:21.000Z",
+    },
+    testLexicon,
+  );
+  if (!changed.ok) throw Error(changed.error.message);
+  f.family.games[0] = changed.game;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(counts).toContainText("Check the table again");
+  await expect(reason).toHaveValue("Review this recount");
+  await expect(save).toBeDisabled();
+  expect(f.requests).toHaveLength(0);
+  await counts.getByRole("button", { name: "Return to game" }).click();
+  await openCounts(page);
+  await expect(counts.getByLabel("Doug actual rack count")).toHaveValue("0");
+  await expect(counts.getByLabel("Erin actual rack count")).toHaveValue("6");
 });

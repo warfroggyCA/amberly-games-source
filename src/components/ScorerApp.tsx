@@ -101,6 +101,14 @@ type CorrectionBasis = {
   generation?: number;
   scorerUserId?: string;
 };
+type TableReview = {
+  game: GameState;
+  basis: CorrectionBasis;
+} & (
+  | { type: "counts"; origin: "bag" | "end" | "assist" }
+  | { type: "end" | "assist" | "recover-clock" }
+  | { type: "extra-tiles"; placements: Placement[] }
+);
 type TurnAction = CorrectionBasis & {
   type: "pass" | "exchange" | "undo";
   gameId: string;
@@ -201,30 +209,22 @@ export function ScorerApp({
     | "game-menu"
     | "setup"
     | "rematch"
-    | "end"
-    | "assist"
+    | TableReview
     | TurnAction
-    | "recover-clock"
     | "examples"
     | "suggestions"
-    | "counts"
-    | "extra-tiles"
     | null
   >(initialNewGame && canStart ? "setup" : null);
-  const [countOrigin, setCountOrigin] = useState<"bag" | "end" | "assist">(
-    "bag",
-  );
+  // Bind consent to the snapshot the scorer reviewed, even if the next
+  // refresh changes the board or hands the same account a new scoring turn.
+  const table =
+    modal && typeof modal === "object" && "basis" in modal ? modal : null;
   const [endingInputs, setEndingInputs] = useState<
     Record<string, Record<string, string>>
   >({});
   const [notice, setNotice] = useState<string | null>(null);
   const [viewerTools, setViewerTools] = useState<HTMLDivElement | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [extraTiles, setExtraTiles] = useState<{
-    gameId: string;
-    revision: number;
-    placements: Placement[];
-  } | null>(null);
   const [tab, setTab] = useState<"Rounds" | "Turns">("Rounds");
   const [cumulative, setCumulative] = useState(false);
   const [officialQuery, setOfficialQuery] = useState<string | null>(null);
@@ -278,6 +278,12 @@ export function ScorerApp({
       return true;
     } catch (e) {
       const message = errorText(e);
+      // Interrupted commands are retained with their original request ID.
+      // Close their confirmation so a retry cannot reopen an obsolete form.
+      if (shared && store.getSnapshot().unresolved)
+        setModal((current) =>
+          current && typeof current === "object" ? null : current,
+        );
       // Shared save failures belong to the store, which also owns their retry.
       // A second local copy would survive a successful retry from FamilyApp.
       setError(
@@ -289,12 +295,24 @@ export function ScorerApp({
       setBusy(false);
     }
   }
+  function tableAt(target: GameState) {
+    const access = state.shared?.gameAccess[target.id];
+    return {
+      game: target,
+      basis: {
+        revision: target.revision,
+        generation: access?.generation,
+        scorerUserId: access?.scorerUserId,
+      },
+    };
+  }
   async function execute(
     action: Action,
     target: GameState = game!,
     correctionBasis?: CorrectionBasis,
   ): Promise<GameState | null> {
     if (!target) return null;
+    const basis = correctionBasis ?? tableAt(target).basis;
     if (shared && !store.canScore?.(target.id)) {
       setError(
         "Scoring is unavailable. Use the designated scorer's account, or resolve the pending save before continuing.",
@@ -306,7 +324,7 @@ export function ScorerApp({
       ...action,
       ...commandTiming(target, action.type),
       id: id(),
-      expectedRevision: correctionBasis?.revision ?? target.revision,
+      expectedRevision: basis.revision,
     } as GameCommand;
     const success = await mutate((data) => {
       const current = data.games.find((g) => g.id === target.id);
@@ -321,17 +339,19 @@ export function ScorerApp({
         throw new Error(
           "The current entry changed. Check the board before continuing.",
         );
-      if (correctionBasis && shared) {
+      if (data.activeGameId !== target.id)
+        throw new Error("A different game is open. Check the current turn.");
+      if (shared) {
         const access = getSnapshot().shared?.gameAccess[target.id];
         if (
           !store.canScore?.(target.id) ||
-          access?.generation !== correctionBasis.generation ||
-          access?.scorerUserId !== correctionBasis.scorerUserId
+          access?.generation !== basis.generation ||
+          access?.scorerUserId !== basis.scorerUserId
         )
           throw new Error(
-            "gameId" in correctionBasis
-              ? "Scoring access changed. Check the current turn."
-              : "Scorer access changed while this correction was open. Your edit is retained. Load the latest play before saving.",
+            action.type === "edit-turn"
+              ? "Scorer access changed while this correction was open. Your edit is retained. Load the latest play before saving."
+              : "Scoring access changed. Check the current turn.",
           );
       }
       const result = applyCommand(
@@ -374,11 +394,12 @@ export function ScorerApp({
   function openEnding(target: GameState | null = game) {
     if (!target) return;
     setError(null);
-    if (target.assistance) setModal("end");
-    else {
-      setCountOrigin("end");
-      setModal("counts");
-    }
+    const snapshot = tableAt(target);
+    setModal(
+      target.assistance
+        ? { ...snapshot, type: "end" }
+        : { ...snapshot, type: "counts", origin: "end" },
+    );
   }
   function promptDetectedEnding(target: GameState | null) {
     if (target?.pendingEnd && !target.assistance) openEnding(target);
@@ -549,7 +570,7 @@ export function ScorerApp({
         if (!all) break;
         await new Promise((resolve) => setTimeout(resolve, 350));
       }
-      if (current.pendingEnd && runningRef.current) setModal("end");
+      if (current.pendingEnd && runningRef.current) openEnding(current);
       if (steps === 128)
         throw new Error(
           "Automatic play paused at its safety limit. The saved sequence can be reviewed.",
@@ -692,7 +713,26 @@ export function ScorerApp({
     });
   }
   // Bind consent to the turn that opened the dialog, even across a remote refresh.
-  const turnAction = modal && typeof modal === "object" ? modal : null;
+  const turnAction =
+    modal && typeof modal === "object" && "turnNumber" in modal ? modal : null;
+  const staleTable =
+    !!table &&
+    (!game ||
+      table.game.id !== game.id ||
+      table.basis.revision !== game.revision ||
+      table.basis.generation !== correctionAccess?.generation ||
+      table.basis.scorerUserId !== correctionAccess?.scorerUserId ||
+      (readOnly && !busy));
+  const tableError = staleTable
+    ? "The game or scorer changed. Your entry is still here. Check the table again before saving."
+    : (error ?? state.error);
+  const endingKey = table
+    ? JSON.stringify([
+        table.game.id,
+        table.basis.revision,
+        table.basis.generation,
+      ])
+    : "";
   const staleAction =
     !!turnAction &&
     (!game ||
@@ -874,13 +914,12 @@ export function ScorerApp({
         tileSupply={game.tileSupply}
         finalized={game.status === "finalized"}
         assisted={!!game.assistance}
-        checkCountsDisabled={busy || running || readOnly}
+        checkCountsDisabled={busy || running || readOnly || !!draftWrite.active}
         onCheckCounts={
           game.status !== "finalized" && !game.assistance
             ? () => {
                 setError(null);
-                setCountOrigin("bag");
-                setModal("counts");
+                setModal({ ...tableAt(game), type: "counts", origin: "bag" });
               }
             : undefined
         }
@@ -1025,10 +1064,10 @@ export function ScorerApp({
                 !hasClockRecovery(game) && (
                   <button
                     className="button light"
-                    disabled={busy || running}
+                    disabled={busy || running || !!draftWrite.active}
                     onClick={() => {
                       setError(null);
-                      setModal("recover-clock");
+                      setModal({ ...tableAt(game), type: "recover-clock" });
                     }}
                   >
                     Continue without timing
@@ -1931,13 +1970,12 @@ export function ScorerApp({
                           !!game.assistance
                         }
                         onRequestExtraTiles={(placements) => {
-                          setExtraTiles({
-                            gameId: game.id,
-                            revision: game.revision,
+                          setError(null);
+                          setModal({
+                            ...tableAt(game),
+                            type: "extra-tiles",
                             placements,
                           });
-                          setError(null);
-                          setModal("extra-tiles");
                         }}
                         locked={
                           busy || running || readOnly || !!game.assistance
@@ -2088,7 +2126,10 @@ export function ScorerApp({
                             )}
                           </details>
                         )}
-                        <CountCorrectionHistory game={game} />
+                        <CountCorrectionHistory
+                          game={game}
+                          accountId={state.shared?.member.userId}
+                        />
                         {!!game.verifiedWords?.length && (
                           <details className="verified-word-history">
                             <summary>
@@ -2220,56 +2261,54 @@ export function ScorerApp({
         </Modal>
       )}
       {setupDialog}
-      {modal === "extra-tiles" && game && extraTiles && (
+      {table?.type === "extra-tiles" && (
         <ExtraTiles
-          game={game}
-          placements={extraTiles.placements}
+          game={table.game}
+          accountId={state.shared?.member.userId}
+          placements={table.placements}
           busy={busy}
-          error={error}
-          onClose={() => setModal(null)}
+          blocked={staleTable || !!draftWrite.active}
+          error={tableError}
+          onClose={closeTurnAction}
           onSave={async (command) => {
-            if (
-              game.id !== extraTiles.gameId ||
-              game.revision !== extraTiles.revision
-            ) {
-              setError(
-                "The game changed. Return to the board and review the letters again.",
-              );
-              return;
-            }
-            if (await execute(command)) {
+            if (staleTable || draftWrite.active) return;
+            if (await execute(command, table.game, table.basis)) {
               setModal(null);
               setNotice(
-                "Extra tiles recorded. Your letters are still on the board; enter the board to review your turn.",
+                "Extra tiles recorded. Your letters are on the board. Review the turn when you’re ready.",
               );
             }
           }}
         />
       )}
-      {modal === "counts" && game && (
+      {table?.type === "counts" && (
         <CountCheck
-          key={`${game.id}-${game.revision}`}
-          game={game}
+          game={table.game}
+          accountId={state.shared?.member.userId}
           busy={busy}
-          error={error}
+          blocked={staleTable}
+          error={tableError}
           hasDraft={hasDraft}
-          ending={countOrigin !== "bag"}
-          onClose={() => setModal(null)}
+          ending={table.origin !== "bag"}
+          onClose={closeTurnAction}
           onConfirm={async (correction) => {
-            const hadEnding = !!game.pendingEnd;
-            const updated = correction ? await execute(correction) : game;
+            if (staleTable || busyRef.current) return;
+            const updated = correction
+              ? await execute(correction, table.game, table.basis)
+              : table.game;
             if (!updated) return;
-            if (countOrigin === "assist")
-              setModal(updated.pendingEnd ? "end" : "assist");
+            const snapshot = tableAt(updated);
+            if (table.origin === "assist")
+              setModal({
+                ...snapshot,
+                type: updated.pendingEnd ? "end" : "assist",
+              });
             else if (
-              countOrigin === "end" &&
-              (!hadEnding || updated.pendingEnd)
+              updated.pendingEnd ||
+              (table.origin === "end" && !table.game.pendingEnd)
             )
-              setModal("end");
-            else if (updated.pendingEnd) {
-              setCountOrigin("end");
-              setModal("end");
-            } else {
+              setModal({ ...snapshot, type: "end" });
+            else {
               setModal(null);
               setNotice(
                 correction
@@ -2280,36 +2319,41 @@ export function ScorerApp({
           }}
         />
       )}
-      {(modal === "end" || modal === "assist") && game && (
+      {(table?.type === "end" || table?.type === "assist") && (
         <Ending
-          game={game}
-          mode={modal}
+          game={table.game}
+          mode={table.type}
           busy={busy}
-          error={error}
+          blocked={staleTable}
+          error={tableError}
           hasDraft={hasDraft}
-          onClose={() => setModal(null)}
-          onAssist={() => setModal("assist")}
+          onClose={closeTurnAction}
+          onAssist={() => setModal({ ...table, type: "assist" })}
           input={
-            game.assistance
+            table.game.assistance
               ? Object.fromEntries(
-                  game.order.map((id) => [
+                  table.game.order.map((id) => [
                     id,
-                    game.assistance!.racks[id].join(""),
+                    table.game.assistance!.racks[id].join(""),
                   ]),
                 )
-              : (endingInputs[game.id] ??
-                Object.fromEntries(game.order.map((id) => [id, ""])))
+              : (endingInputs[endingKey] ??
+                Object.fromEntries(table.game.order.map((id) => [id, ""])))
           }
           setInput={(input) =>
-            setEndingInputs((previous) => ({ ...previous, [game.id]: input }))
+            setEndingInputs((previous) => ({ ...previous, [endingKey]: input }))
           }
           onCheckCounts={() => {
             setError(null);
-            setCountOrigin(modal === "assist" ? "assist" : "end");
-            setModal("counts");
+            setModal({
+              ...table,
+              type: "counts",
+              origin: table.type === "assist" ? "assist" : "end",
+            });
           }}
           onAction={async (action) => {
-            const next = await execute(action);
+            if (staleTable) return;
+            const next = await execute(action, table.game, table.basis);
             if (next) setModal(null);
           }}
         />
@@ -2364,26 +2408,31 @@ export function ScorerApp({
           description={`This uses ${turnAction.playerName}’s turn and scores zero. Set those tiles aside, draw the same number from the bag, then return the discards.`}
         />
       )}
-      {modal === "recover-clock" && game && (
+      {table?.type === "recover-clock" && (
         <SimpleAction
           title="Continue without timing"
           label="Reason for stopping timing"
           type="text"
           initial="Device clock changed"
-          busy={busy || running || readOnly}
-          error={error}
+          busy={busy || running || staleTable || !!draftWrite.active}
+          error={tableError}
           onClose={() => {
             if (!busyRef.current) setModal(null);
           }}
           confirmLabel="Continue without timing"
           description="Use this if an incorrect device clock is blocking play. Timing statistics for this entire game will be unavailable. Scores, recorded turns and your current entry are retained. Timing cannot be restarted in this game."
           onSubmit={async (reason) => {
+            if (staleTable || draftWrite.active) return;
             if (
-              await execute({
-                type: "recover-clock",
-                timingPolicy: CLOCK_RECOVERY_POLICY,
-                reason: reason.trim(),
-              })
+              await execute(
+                {
+                  type: "recover-clock",
+                  timingPolicy: CLOCK_RECOVERY_POLICY,
+                  reason: reason.trim(),
+                },
+                table.game,
+                table.basis,
+              )
             )
               setModal(null);
           }}
@@ -2700,6 +2749,7 @@ function Ending({
   game,
   mode,
   busy,
+  blocked,
   error,
   hasDraft,
   onClose,
@@ -2712,6 +2762,7 @@ function Ending({
   game: GameState;
   mode: "end" | "assist";
   busy: boolean;
+  blocked: boolean;
   error: string | null;
   hasDraft: boolean;
   onClose: () => void;
@@ -2764,6 +2815,7 @@ function Ending({
     <Modal
       title={mode === "assist" ? "Finish with assistance" : "Review the ending"}
       onClose={onClose}
+      dismissible={!busy}
       wide
     >
       {hasDraft ? (
@@ -2809,10 +2861,11 @@ function Ending({
                       .map((id) => input[id] ?? ""),
                   )}
                   onChange={(value) => setInput({ ...input, [p]: value })}
-                  readOnly={!!game.assistance || busy}
+                  readOnly={!!game.assistance || busy || blocked}
                 />
                 <small className="rack-expected">
-                  {game.expectedRackCounts[p]} tiles expected
+                  {game.expectedRackCounts[p]}{" "}
+                  {game.expectedRackCounts[p] === 1 ? "tile" : "tiles"} expected
                 </small>
               </div>
             ))}
@@ -2823,7 +2876,7 @@ function Ending({
           {!game.assistance && (
             <button
               className="text-button"
-              disabled={busy}
+              disabled={busy || blocked}
               onClick={onCheckCounts}
             >
               Check counts again
@@ -2870,17 +2923,21 @@ function Ending({
             </p>
           )}
           <div className="dialog-actions">
-            <button className="button light" onClick={onClose}>
+            <button className="button light" disabled={busy} onClick={onClose}>
               Return to game
             </button>
             {mode === "end" && !game.assistance && !game.pendingEnd && (
-              <button className="button light" onClick={onAssist}>
+              <button
+                className="button light"
+                disabled={busy || blocked}
+                onClick={onAssist}
+              >
                 Use assisted finish
               </button>
             )}
             <button
               className="button primary"
-              disabled={busy || !checked?.ok || invalid}
+              disabled={busy || blocked || !checked?.ok || invalid}
               onClick={() => void onAction(action)}
             >
               {mode === "assist"
