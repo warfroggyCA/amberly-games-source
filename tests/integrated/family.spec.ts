@@ -838,7 +838,7 @@ test("real clock recovery preserves the draft and journal across retries, stale 
     page.getByText("Timing unavailable", { exact: true }).first(),
   ).toBeVisible();
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   await page.getByRole("button", { name: "Review turn", exact: true }).click();
   await page
@@ -862,7 +862,7 @@ test("real clock recovery preserves the draft and journal across retries, stale 
     page.getByText("Timing unavailable", { exact: true }).first(),
   ).toBeVisible();
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   expect(await read()).toEqual(saved);
   await page.screenshot({

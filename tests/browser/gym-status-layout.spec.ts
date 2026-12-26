@@ -244,7 +244,21 @@ for (const enlarged of [false, true]) {
     await expect(page.locator(".gym-direction")).toContainText("Next: I1");
     await expect(badge).toContainText("× 4 invalid");
     for (const mode of ["placement", "valid", "unavailable"] as const) {
-      await page.evaluate((mode) => window.gymStatusReply(mode), mode);
+      // A worker returns just one verdict per position. A second reply for
+      // the same request must not overwrite it. Change the draft to request
+      // each new verdict using the real debounce and worker lifecycle.
+      await page.evaluate((mode) => {
+        window.gymStatusMode = mode;
+        window.gymStatusReply(mode);
+      }, mode);
+      await expect(badge).toHaveText(
+        mode === "placement"
+          ? "× 4 invalid"
+          : mode === "valid"
+            ? "× Invalid placement"
+            : /✓ 4/,
+      );
+      await rack(page).first().click();
       await expect(badge).toHaveClass(
         new RegExp(
           mode === "valid"
@@ -285,7 +299,7 @@ for (const enlarged of [false, true]) {
     await outsideBoard(page);
     expect(await geometry(page)).toEqual(before);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(page.locator(".gym-board .is-draft")).toHaveCount(2);
+    await expect(page.locator(".gym-board .is-draft")).toHaveCount(5);
     await page.getByRole("button", { name: "Return all", exact: true }).click();
     await expect(badge).toHaveCount(0);
     expect(await geometry(page)).toEqual(before);
