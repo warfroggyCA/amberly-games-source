@@ -190,6 +190,7 @@ export function GymLab({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const {
     reducedMotion,
+    motionReady,
     setReducedMotion,
     followsSystem,
     followSystem,
@@ -1250,20 +1251,28 @@ export function GymLab({
                 {recovery.saved ? "Start new practice" : "Start practice"}
               </button>
             </div>
-            <Image
-              className="gym-mascot"
-              src={
-                reducedMotion || petPaused
-                  ? "/gym/scarlett-lift-still.png"
-                  : "/gym/scarlett-shared.webp"
-              }
-              unoptimized
-              alt="A cheerful dog lifting weights made from Scrabble letter tiles"
-              width={640}
-              height={640}
-              sizes="(max-width: 650px) 75vw, 420px"
-              preload
-            />
+            {motionReady ? (
+              <Image
+                className="gym-mascot"
+                src={
+                  reducedMotion || petPaused
+                    ? "/gym/scarlett-lift-still.png"
+                    : "/gym/scarlett-shared.webp"
+                }
+                unoptimized
+                alt="A cheerful dog lifting weights made from Scrabble letter tiles"
+                width={640}
+                height={640}
+                sizes="(max-width: 650px) 75vw, 420px"
+                loading="eager"
+              />
+            ) : (
+              <div
+                aria-hidden="true"
+                className="gym-mascot"
+                style={{ aspectRatio: "1" }}
+              />
+            )}
           </section>
         ) : (
           <>
@@ -1809,6 +1818,7 @@ export function GymLab({
                             : "/gym/scarlett-shared.webp"
                         }
                         unoptimized
+                        loading="eager"
                         alt="Scarlett watching your practice"
                         width={640}
                         height={640}

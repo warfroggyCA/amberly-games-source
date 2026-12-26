@@ -12,6 +12,8 @@ export function GymEntryCard({
       <div className="hub-board-art hub-gym-art">
         <Image
           src="/gym/scarlett-shared.webp"
+          loading="eager"
+          fetchPriority="low"
           alt="Scarlett lifting Scrabble weights"
           width={180}
           height={180}

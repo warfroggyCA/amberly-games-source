@@ -53,14 +53,12 @@ function setPreference(value: Preference) {
   window.dispatchEvent(new Event(changed));
 }
 export function useGymMotion() {
-  // A static first render also avoids animation before hydration reads the OS.
-  const value = useSyncExternalStore(
-    subscribe,
-    snapshot,
-    () => "system-reduce",
-  );
+  // Reserve the picture's space until we know which single asset to request.
+  const value = useSyncExternalStore(subscribe, snapshot, () => "pending");
   return {
-    reducedMotion: value === "reduce" || value === "system-reduce",
+    motionReady: value !== "pending",
+    reducedMotion:
+      value === "pending" || value === "reduce" || value === "system-reduce",
     followsSystem: value.startsWith("system-"),
     setReducedMotion: (reduce: boolean) =>
       setPreference(reduce ? "reduce" : "full"),

@@ -169,6 +169,14 @@ async function runJourney(page: Page, testInfo: TestInfo, upstream: string) {
     fixture.setPhase("gym-reopen");
     await open.click();
     await ready(welcome, gymAsset);
+    if (scenario === "shared") {
+      // A mounted card and welcome share one animation across client navigations.
+      expect(
+        fixture.transfers
+          .slice(coldTransfers.length)
+          .filter((r) => r.path.endsWith(".webp") && r.bodyBytes > 0),
+      ).toEqual([]);
+    }
     // A reload permits normal max-age=0 revalidation, without disabling cache.
     fixture.setPhase("gym-reload");
     await page.reload();
@@ -178,9 +186,12 @@ async function runJourney(page: Page, testInfo: TestInfo, upstream: string) {
     const revisitAnimationBytes = revisitTransfers
       .filter((r) => r.path.endsWith(".webp"))
       .reduce((sum, r) => sum + r.bodyBytes, 0);
-    // Record return/reload behavior instead of assuming identical browser
-    // cache policies. The cold journey assertion above still
-    // verifies initial reuse of the baseline asset across the client navigation.
+    // Hard reload policy varies. A normal-motion visit never needs the still.
+    if (scenario === "shared") {
+      expect(fixture.transfers.filter((r) => r.path.endsWith(".png"))).toEqual(
+        [],
+      );
+    }
     expect(fixture.unexpectedApiRequests).toEqual([]);
     const metrics = {
       variant,
