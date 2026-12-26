@@ -141,8 +141,8 @@ export function FamilyWorkspace({
     return (
       <FamilyWelcome title="Scoring moved to another tab">
         <p>
-          Your saved letters and any unfinished save are available in the newer
-          tab. You’re still signed in.
+          You’re still signed in. Continue in the other tab or switch scoring
+          back here. Check your draft before you save.
         </p>
         <button className="btn primary" onClick={() => location.reload()}>
           Use this tab

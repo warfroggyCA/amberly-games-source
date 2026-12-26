@@ -817,7 +817,7 @@ export function createSharedStore(userId: string): SharedScorerStore {
   const displaced = () => {
     if (!retired)
       disconnect(
-        "Scoring moved to another tab. Your saved letters and any unfinished save are available there.",
+        "Scoring moved to another tab. Check your draft there before you save.",
         false,
         true,
       );

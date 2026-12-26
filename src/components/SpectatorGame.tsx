@@ -190,6 +190,10 @@ export function SpectatorGame({
     else if (matches.length === 1) pickWord(matches[0].id);
     else if (matches.length > 1) setSquareOpen(cell);
   }
+  function closeWord() {
+    setSelection(null);
+    scoresButton.current?.focus({ preventScroll: true });
+  }
   const tools = (
     <div className="spectator-view-actions">
       {soundControl}
@@ -216,6 +220,7 @@ export function SpectatorGame({
         }}
       >
         <TabletopIcon name="trophy" />
+        <span>Scores</span>
       </button>
     </div>
   );
@@ -501,6 +506,12 @@ export function SpectatorGame({
           className="spectator-word-detail"
           ref={wordDetail}
           tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeWord();
+          }}
           aria-label={`${chosenWord.word} word details`}
         >
           <div className="spectator-word-detail-heading">
@@ -508,10 +519,7 @@ export function SpectatorGame({
             <button
               className="icon-button"
               aria-label="Clear word selection"
-              onClick={() => {
-                setSelection(null);
-                scoresButton.current?.focus({ preventScroll: true });
-              }}
+              onClick={closeWord}
             >
               ×
             </button>

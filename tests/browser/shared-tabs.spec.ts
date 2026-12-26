@@ -102,6 +102,9 @@ test("new scoring tab takes ownership and preserves the previous tab's letters",
   await expect(
     second.getByRole("textbox", { name: "Type letters on the board" }),
   ).toBeEnabled();
+  // The same interruption can happen on either game or the family lobby.
+  await expect(page.getByText(/switch scoring back here/i)).toBeVisible();
+  await expect(page.getByText(/saved letters/)).toHaveCount(0);
   await page.getByRole("button", { name: "Use this tab", exact: true }).click();
   await page
     .getByRole("button", { name: "Return to game", exact: true })

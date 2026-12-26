@@ -14,6 +14,13 @@ After explicit approval, `supabase/migrations/20260915181732_live_provisional_dr
 
 Tests: `tests/live-draft.test.ts`, `tests/live-draft-api.test.ts` and live-preview cases in `tests/shared-database.test.ts`. `npm run test:database` creates and destroys an isolated local PostgreSQL cluster; it never applies migrations to hosted storage.
 
+## Reading a word
+
+A viewer can use **Scores** and choose a word under **Words played** without
+tapping a small square. The detail keeps its close button in view while its
+contents scroll. Closing it from the word list returns focus to **Scores**.
+Escape works when focus is in the detail.
+
 ## Viewing links
 
 Creating or replacing a link asks for confirmation since only one link works per game. A reload loses the scorer’s copy. Closing the link also asks for confirmation. If a save is interrupted, retry the saved action first. If the private URL was lost, issue a replacement and share it only with the intended viewers.

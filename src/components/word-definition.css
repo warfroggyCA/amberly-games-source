@@ -59,7 +59,9 @@
   z-index: 15;
   width: min(460px, calc(100% - 16px));
   max-height: min(420px, 55dvh);
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   transform: translateX(-50%);
   padding: 18px;
   background: var(--surface);
@@ -68,7 +70,16 @@
   border-radius: 8px;
   box-shadow: 0 6px 24px #31261726;
 }
+.spectator-word-detail > .played-word-details {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 4px;
+  padding-inline: 4px;
+  margin-inline: -4px;
+}
 .spectator-word-detail-heading {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;

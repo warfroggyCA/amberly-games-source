@@ -257,14 +257,25 @@ test("viewers can pick a word without having to tap a tiny tile", async ({
   page,
 }) => {
   await showCompletedViewer(page, 0);
-  await page.getByRole("button", { name: /^Scores\./ }).click();
+  const scores = page.getByRole("button", { name: /^Scores\./ });
+  await expect(scores.getByText("Scores", { exact: true })).toBeVisible();
+  await scores.click();
   const dialog = page.getByRole("dialog", { name: "Final scores" });
   const word = dialog.getByRole("button", { name: /CAT.*Ada/ });
   await expect(word).toBeVisible();
   expect((await word.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await word.press("Enter");
   await expect(dialog).toHaveCount(0);
-  await expect(
-    page.getByRole("complementary", { name: "CAT word details" }),
-  ).toBeVisible();
+  const details = page.getByRole("complementary", { name: "CAT word details" });
+  await expect(details).toBeFocused();
+  // In a short viewport, reading to the end must leave a way back in sight.
+  await page.setViewportSize({ width: 568, height: 320 });
+  const link = details.getByRole("link", { name: /Look up CAT/ });
+  await link.scrollIntoViewIfNeeded();
+  await expect(link).toBeInViewport({ ratio: 0.95 });
+  const clear = details.getByRole("button", { name: "Clear word selection" });
+  await expect(clear).toBeInViewport({ ratio: 1 });
+  await link.press("Escape");
+  await expect(details).toHaveCount(0);
+  await expect(scores).toBeFocused();
 });
