@@ -126,17 +126,8 @@ export function PlayerProfileEditor({
         />
       </Modal>
     );
-  const form = (
-    <form
-      className="player-profile-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <p className="muted">
-        Make yourself at home with a photo, nickname and a little about you.
-      </p>
+  const extras = (
+    <>
       <div className="profile-photo-editor">
         {photo ? (
           <Image
@@ -216,6 +207,28 @@ export function PlayerProfileEditor({
       )}
       {processing && <p role="status">Preparing photo…</p>}
       <label className="field">
+        About this player
+        <textarea
+          rows={3}
+          maxLength={240}
+          value={bio}
+          disabled={saving}
+          onChange={(e) => setBio(e.target.value)}
+          placeholder="Favourite word, hobbies, or a little family trivia…"
+        />
+        <small>{bio.length}/240 characters</small>
+      </label>
+    </>
+  );
+  const form = (
+    <form
+      className="player-profile-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <label className="field">
         Real name
         <input
           required
@@ -235,26 +248,22 @@ export function PlayerProfileEditor({
           onChange={(e) => setNickname(e.target.value)}
           autoComplete="off"
         />
-        <small>
-          Shown as your player name. Your real name remains available on hover.
-        </small>
+        <small>Family members can still see your real name.</small>
       </label>
-      <label className="field">
-        About this player
-        <textarea
-          rows={3}
-          maxLength={240}
-          value={bio}
-          disabled={saving}
-          onChange={(e) => setBio(e.target.value)}
-          placeholder="Favourite word, hobbies, or a little family trivia…"
-        />
-        <small>{bio.length}/240 characters</small>
-      </label>
-      <p className="muted">
-        Name changes apply to the player profile and future games. Names
-        recorded in existing games stay as they were.
-      </p>
+      {onboarding ? (
+        <details className="profile-options">
+          <summary>Photo &amp; bio (optional)</summary>
+          {extras}
+        </details>
+      ) : (
+        extras
+      )}
+      {!onboarding && (
+        <p className="muted">
+          Name changes apply to the player profile and future games. Names
+          recorded in existing games stay as they were.
+        </p>
+      )}
       {error && (
         <p className="inline-message" role="alert">
           {error}

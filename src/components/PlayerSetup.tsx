@@ -79,7 +79,7 @@ export function PlayerSetup({
     }),
   );
   const [savedFirst, setFirst] = useState(() =>
-    initialSetup && savedSeats.includes(initialSetup.first)
+    initialSetup?.first && savedSeats.includes(initialSetup.first)
       ? initialSetup.first
       : "",
   );
@@ -87,6 +87,7 @@ export function PlayerSetup({
     initialSetup?.direction ?? "clockwise",
   );
   const [savedPicked, setPicked] = useState("");
+  const [targetSeat, setTargetSeat] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [recent, setRecent] = useState<SavedPlayer[]>([]);
   const [working, setWorking] = useState(false);
@@ -98,6 +99,7 @@ export function PlayerSetup({
     y: number;
   } | null>(null);
   const [over, setOver] = useState<number | null>(null);
+  const orderRef = useRef<HTMLSelectElement>(null);
   const operation = useRef(false);
   const drag = useRef<Drag | null>(null);
   const suppressClick = useRef(false);
@@ -110,7 +112,10 @@ export function PlayerSetup({
   ].filter((player) => !excludedPlayerIds.includes(player.id));
   const eligible = (id: string) => roster.some((player) => player.id === id);
   const seats = savedSeats.map((id) => (eligible(id) ? id : ""));
-  const first = seats.includes(savedFirst) ? savedFirst : "";
+  const first =
+    savedFirst && seats.includes(savedFirst)
+      ? savedFirst
+      : (seats.find(Boolean) ?? "");
   const picked = eligible(savedPicked) ? savedPicked : "";
   // Discard stale choices permanently, so restoring a profile cannot silently
   // put it back into a newly configured game.
@@ -138,9 +143,10 @@ export function PlayerSetup({
     const displaced = next[index];
     if (source >= 0 && source !== index) next[source] = displaced;
     next[index] = playerId;
+    setTargetSeat(null);
     setSeats(next);
     setFirst((current) =>
-      next.includes(current) ? current : (next.find(Boolean) ?? ""),
+      current && next.includes(current) ? current : (next.find(Boolean) ?? ""),
     );
     setPicked("");
     setAnnouncement(
@@ -151,9 +157,11 @@ export function PlayerSetup({
     const next = [...seats];
     const removed = next[index];
     next[index] = "";
+    setPicked("");
+    setTargetSeat(null);
     setSeats(next);
     setFirst((current) =>
-      next.includes(current) ? current : (next.find(Boolean) ?? ""),
+      current && next.includes(current) ? current : (next.find(Boolean) ?? ""),
     );
     setAnnouncement(`${playerName(removed)} is back in the roster.`);
   }
@@ -162,9 +170,20 @@ export function PlayerSetup({
       suppressClick.current = false;
       return;
     }
-    setPicked((current) => (current === playerId ? "" : playerId));
+    if (disabled) return;
+    const empty =
+      targetSeat !== null && !seats[targetSeat]
+        ? targetSeat
+        : seats.indexOf("");
+    if (empty >= 0 && (targetSeat !== null || !seats.includes(playerId))) {
+      seatPlayer(empty, playerId);
+      return;
+    }
+    setPicked(picked === playerId ? "" : playerId);
     setAnnouncement(
-      `${playerName(playerId)} selected. Choose a seat around the board.`,
+      picked === playerId
+        ? "Selection cleared."
+        : `${playerName(playerId)} selected. Choose a seat around the board.`,
     );
   }
   function hitSeat(x: number, y: number): number | null {
@@ -180,6 +199,11 @@ export function PlayerSetup({
   function beginDrag(event: PointerEvent<HTMLButtonElement>, playerId: string) {
     if (disabled || event.button !== 0 || !event.isPrimary) return;
     suppressClick.current = false;
+    if (
+      event.pointerType === "touch" &&
+      !(event.target instanceof Element && event.target.closest(".drag-grip"))
+    )
+      return;
     drag.current = {
       playerId,
       pointerId: event.pointerId,
@@ -232,12 +256,17 @@ export function PlayerSetup({
   });
 
   return (
-    <Modal title="Set the table" onClose={onClose} wide>
+    <Modal
+      title="Set the table"
+      className="setup-dialog"
+      onClose={onClose}
+      dismissible={!working}
+      wide
+    >
       <div className="player-setup">
         <p className="setup-instructions">
-          Drag anywhere on a player’s card to a seat, or tap their name and then
-          tap a seat. Choose up to four players for this game; everyone you add
-          stays in your roster for next time.
+          Tap a name to take the next seat. To move someone, tap their name
+          again, then a seat. You can also drag the grip.
         </p>
         <div className="player-setup-columns">
           <section className="setup-roster" aria-labelledby="roster-heading">
@@ -281,7 +310,11 @@ export function PlayerSetup({
                         <PlayerName player={player} profile={player} />
                       </strong>
                       <small>
-                        {seat >= 0 ? `${SEATS[seat]} seat` : "Ready to join"}
+                        {seat >= 0
+                          ? `${SEATS[seat]} seat`
+                          : selected.length === 4
+                            ? "Swap in"
+                            : "Tap to seat"}
                       </small>
                     </span>
                     <span className="drag-grip" aria-hidden="true">
@@ -314,7 +347,11 @@ export function PlayerSetup({
                         { id: playerId, name: enteredName },
                       ]);
                       const next = [...seats];
-                      const empty = next.indexOf("");
+                      const empty =
+                        targetSeat !== null && !next[targetSeat]
+                          ? targetSeat
+                          : next.indexOf("");
+                      setTargetSeat(null);
                       if (empty >= 0) {
                         next[empty] = playerId;
                         setSeats(next);
@@ -374,7 +411,7 @@ export function PlayerSetup({
                     seatElements.current[index] = element;
                   }}
                   data-setup-seat={index}
-                  className={`table-seat table-seat-${index} ${over === index ? "drop-target" : ""} ${seats[index] ? "has-player" : ""}`}
+                  className={`table-seat table-seat-${index} ${over === index || targetSeat === index ? "drop-target" : ""} ${seats[index] ? "has-player" : ""}`}
                 >
                   <button
                     type="button"
@@ -382,17 +419,30 @@ export function PlayerSetup({
                     aria-label={`${label} seat${seats[index] ? `: ${playerName(seats[index])}` : ": empty"}`}
                     disabled={disabled}
                     {...(seats[index] ? pointerHandlers(seats[index]) : {})}
-                    onClick={() => {
+                    onClick={(event) => {
                       if (suppressClick.current) {
                         suppressClick.current = false;
                         return;
                       }
                       if (picked) seatPlayer(index, picked);
                       else if (seats[index]) choosePlayer(seats[index]);
-                      else
+                      else {
+                        setTargetSeat(targetSeat === index ? null : index);
                         setAnnouncement(
-                          "Select a player in the roster, then choose this seat.",
+                          targetSeat === index
+                            ? "Selection cleared."
+                            : `Choose a name for the ${label.toLowerCase()} seat.`,
                         );
+                        if (targetSeat !== index) {
+                          const roster = event.currentTarget
+                            .closest(".player-setup")
+                            ?.querySelector<HTMLElement>(
+                              ".roster-player, #setup-player-name",
+                            );
+                          roster?.focus({ preventScroll: true });
+                          roster?.scrollIntoView({ block: "center" });
+                        }
+                      }
                     }}
                   >
                     <small>{label}</small>
@@ -440,15 +490,19 @@ export function PlayerSetup({
             </p>
           </section>
         </div>
+        <h3 className="setup-options-heading">Play order &amp; options</h3>
         <div className="setup-play-order">
           <label className="field">
             Who plays first?
             <select
+              ref={orderRef}
               value={first}
               disabled={disabled || !selected.length}
               onChange={(event) => setFirst(event.target.value)}
             >
-              <option value="">Choose a player</option>
+              {!selected.length && (
+                <option value="">Seat a player first</option>
+              )}
               {selected.map((playerId) => (
                 <option key={playerId} value={playerId}>
                   {playerName(playerId)}
@@ -542,14 +596,13 @@ export function PlayerSetup({
               <option value="practice">Private test — superadmins only</option>
             </select>
             <small>
-              Only the scorer needs to sign in. Other players can play without
-              accounts or approvals. Concerns can be flagged for superadmin
+              Only the scorer needs an account. Players can flag concerns for
               review.
             </small>
           </label>
         )}
         {coachingAvailable && (
-          <label className="field">
+          <label className="field setup-option">
             <span>
               <input
                 type="checkbox"
@@ -560,14 +613,13 @@ export function PlayerSetup({
               Post-turn coaching
             </span>
             <small>
-              Everyone can privately review a registered turn against
-              score-leading moves. Choose before play. Optional racks stay in
-              page memory on each player’s own device; reload loses them.
+              Review a turn privately for higher scores. Each rack stays on its
+              device until reload.
             </small>
           </label>
         )}
         {wordBuddyAvailable && (
-          <label className="field">
+          <label className="field setup-option">
             <span>
               <input
                 type="checkbox"
@@ -578,8 +630,8 @@ export function PlayerSetup({
               Word Buddy
             </span>
             <small>
-              Private unlimited word checks for everyone. Choose before play;
-              scores and records count normally.
+              Unlimited private checks for everyone. Choose now for the whole
+              game. Scoring rules stay the same.
             </small>
           </label>
         )}
@@ -595,8 +647,60 @@ export function PlayerSetup({
           . Solo practice and custom tile quantities stay outside standard
           family records.
         </p>
-        <div className="dialog-actions">
-          <button type="button" className="button light" onClick={onClose}>
+        <div className="dialog-actions setup-start">
+          <div className="setup-status">
+            <p role="status">
+              {targetSeat !== null ? (
+                `Choose a name for the ${SEATS[targetSeat].toLowerCase()} seat`
+              ) : picked ? (
+                `Choose a seat for ${playerName(picked)}`
+              ) : !first ? (
+                "Seat at least one player"
+              ) : (
+                <>
+                  <strong>{playerName(first)} starts</strong> ·{" "}
+                  {selected.length === 1
+                    ? "Solo"
+                    : `${selected.length} players`}{" "}
+                  · {wordBuddy ? "Word Buddy" : "Classic"}
+                  {coaching && coachingAvailable ? " · Coaching" : ""}
+                  {sharedMode === "practice" ? " · Private test" : ""}
+                </>
+              )}
+            </p>
+            {picked || targetSeat !== null ? (
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => {
+                  setPicked("");
+                  setTargetSeat(null);
+                  setAnnouncement("Selection cleared.");
+                }}
+              >
+                Clear selection
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  orderRef.current
+                    ?.closest(".setup-play-order")
+                    ?.scrollIntoView({ block: "start" });
+                  orderRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                Options
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="button light"
+            disabled={working}
+            onClick={onClose}
+          >
             Cancel
           </button>
           <button
@@ -604,6 +708,8 @@ export function PlayerSetup({
             className="button primary"
             disabled={
               disabled ||
+              !!picked ||
+              targetSeat !== null ||
               !selected.length ||
               !selected.includes(first) ||
               chosenTotal < selected.length * 7
@@ -635,7 +741,9 @@ export function PlayerSetup({
               }
             }}
           >
-            {`Start ${selected.length === 1 ? "practice" : "game"}`}
+            {working
+              ? "Saving…"
+              : `Start ${selected.length === 1 ? "practice" : "game"}`}
           </button>
         </div>
         {ghost && (

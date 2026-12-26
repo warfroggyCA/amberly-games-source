@@ -916,6 +916,12 @@ export function FamilyHub({
           ) : (
             <p>Your account cannot change shared equipment.</p>
           )}
+          <h2>Activity &amp; privacy</h2>
+          <p>
+            Family superadmins can see your email, which parts of Amberly you
+            visit and estimated active time. Activity reports don’t include your
+            private word checks or rack.
+          </p>
           <h2>History</h2>
           <button
             className="button light"
@@ -932,7 +938,7 @@ export function FamilyHub({
       ) : (
         <main className="hub-content">
           <div className="hub-home-heading">
-            <h1>What are we playing?</h1>
+            <h1 tabIndex={-1}>What are we playing?</h1>
             <PlayTiles compact loading />
           </div>
           <div className="hub-games">

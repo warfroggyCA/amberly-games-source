@@ -43,3 +43,65 @@
     margin-top: 20px;
   }
 }
+
+.app-shell .home-intro.amberly-welcome.local-welcome {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 54px);
+  align-items: center;
+}
+.local-games {
+  text-align: center;
+  padding: 24px clamp(17px, 3vw, 44px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.local-games h2 {
+  margin: 0 0 8px;
+  font-size: clamp(1.375rem, 2vw, 1.75rem);
+}
+.local-games .family-welcome-rack {
+  max-width: min(100%, 306px);
+  margin: 0 auto 24px;
+}
+.home-intro .local-games p {
+  margin-inline: auto;
+}
+.home-intro .home-actions {
+  flex-wrap: wrap;
+}
+.home-intro .local-games .home-actions {
+  justify-content: center;
+  margin-top: 16px;
+}
+.home-intro .open-family {
+  margin-top: 20px;
+  min-height: 48px;
+  text-decoration: none;
+}
+@media (max-width: 750px) {
+  .app-shell .home-intro.amberly-welcome.local-welcome {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+  .local-games {
+    text-align: left;
+    padding: 19px;
+  }
+  .local-games .family-welcome-rack {
+    display: none;
+  }
+  .home-intro .local-games p {
+    margin: 0;
+  }
+  .home-intro .open-family {
+    width: 100%;
+  }
+  .home-intro .local-games .home-actions {
+    justify-content: flex-start;
+  }
+  .home-intro .local-games .home-actions > button {
+    min-height: 44px;
+  }
+}

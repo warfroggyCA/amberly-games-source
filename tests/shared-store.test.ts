@@ -1183,8 +1183,8 @@ describe("guest viewing action acknowledgements", () => {
     expect(data.pending.mutation.operation.token).toBe(
       "[private viewing link removed]",
     );
-    expect((await stored()).pending?.mutation.operation).toMatchObject({
-      token,
+    expect((await stored()).pending).toMatchObject({
+      mutation: { operation: { token } },
     });
   });
   it.each(watchOperations)(

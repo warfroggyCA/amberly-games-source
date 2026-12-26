@@ -90,7 +90,9 @@ export async function familyRequest<T>(
   } catch (error) {
     if (error instanceof FamilyRequestError) throw error;
     throw new FamilyRequestError(
-      "The connection was interrupted. Your entry is retained; retry the saved action before recording anything else.",
+      body === undefined || path !== "/api/family"
+        ? "The connection was interrupted. Please try again."
+        : "The connection was interrupted. Your entry is retained. Retry the saved action before recording anything else.",
       0,
     );
   } finally {
@@ -775,7 +777,9 @@ export function createSharedStore(userId: string): SharedScorerStore {
     message: string,
     denied = false,
     scoringElsewhere = false,
+    accessIssue?: ScorerSnapshot["accessIssue"],
   ) => {
+    if (retired) return;
     retired = true;
     refreshCache = undefined;
     accessLost ||= denied;
@@ -792,8 +796,19 @@ export function createSharedStore(userId: string): SharedScorerStore {
       pending: 0,
       unresolved: !!workspace.pending,
       scoringElsewhere,
+      accessIssue,
+      recoverableEntry: !accessLost && recoveryValue !== undefined,
       error: message,
     });
+  };
+  const denyAccess = (error: FamilyRequestError) => {
+    const issue =
+      error.status === 401
+        ? "session"
+        : error.code === "NOT_A_MEMBER" && !familyId
+          ? "invitation"
+          : "removed";
+    disconnect(error.message, true, false, issue);
   };
   const displaced = () => {
     if (!retired)
@@ -823,7 +838,7 @@ export function createSharedStore(userId: string): SharedScorerStore {
         [401, 403].includes(error.status) &&
         error.code !== "PERMISSION_DENIED"
       )
-        disconnect(error.message, true);
+        denyAccess(error);
       throw error;
     }
   }
@@ -893,7 +908,7 @@ export function createSharedStore(userId: string): SharedScorerStore {
         [401, 403].includes(error.status) &&
         error.code !== "PERMISSION_DENIED"
       )
-        disconnect(error.message, true);
+        denyAccess(error);
       throw error;
     }
   }
@@ -1046,6 +1061,7 @@ export function createSharedStore(userId: string): SharedScorerStore {
       // Draft conflicts belong to a game, not the whole family workspace.
       // Pending acknowledgements still lock writes until their outcome is known.
       status: "ready",
+      refreshError: null,
       draftConflicts,
       shared: meta,
       data: {
@@ -1492,10 +1508,10 @@ export function createSharedStore(userId: string): SharedScorerStore {
         if (!retired)
           publish({
             ...snapshot,
-            error:
-              error instanceof Error
-                ? error.message
-                : "Shared history could not be refreshed.",
+            refreshError:
+              error instanceof FamilyRequestError && error.status === 0
+                ? "The connection was interrupted. Showing the last shared update. Reconnecting…"
+                : "Shared history couldn’t refresh. Showing the last update. Reconnecting…",
           });
         throw error;
       }

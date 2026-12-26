@@ -21,9 +21,10 @@ test("archived players stay out of the Scrabble home roster and new-game picker"
   await expect(dialog.getByText("Erin", { exact: true })).toHaveCount(0);
   await expect(dialog.getByText("Doug", { exact: true }).first()).toBeVisible();
   await dialog.locator(".roster-player").filter({ hasText: "Doug" }).click();
-  await dialog
-    .getByRole("button", { name: "Top seat: empty", exact: true })
-    .click();
+  await expect(dialog.getByLabel("Who plays first?")).toHaveValue("doug");
+  await expect(
+    dialog.getByRole("button", { name: "Start practice", exact: true }),
+  ).toBeEnabled();
   await expect(
     dialog.getByRole("button", { name: "Top seat: Doug", exact: true }),
   ).toBeVisible();
@@ -96,4 +97,41 @@ test("Crokinole discards archived selections during refresh and preserves runnin
     "doug",
     "nate",
   ]);
+});
+
+test("saved players seat in one tap and the chosen starter survives a seat change", async ({
+  page,
+}) => {
+  await installFixture(page);
+  await page.goto("/family/scrabble?view=new");
+  const dialog = page.getByRole("dialog", { name: "Set the table" });
+  const pick = (name: string) =>
+    dialog.locator(".roster-player").filter({ hasText: name }).click();
+  await pick("Doug");
+  await pick("Erin");
+  const first = dialog.getByLabel("Who plays first?");
+  await expect(first).toHaveValue("doug");
+  expect((await first.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await expect(
+    dialog.getByRole("button", { name: "Start game", exact: true }),
+  ).toBeEnabled();
+  await first.selectOption("erin");
+  await pick("Erin");
+  await dialog
+    .getByRole("button", { name: "Bottom seat: empty", exact: true })
+    .click();
+  await expect(
+    dialog.getByRole("button", { name: "Bottom seat: Erin", exact: true }),
+  ).toBeVisible();
+  await expect(first).toHaveValue("erin");
+  await dialog
+    .getByRole("button", { name: "Remove Erin from bottom seat" })
+    .click();
+  await expect(first).toHaveValue("doug");
+  await dialog.getByRole("button", { name: "Bottom seat: empty" }).click();
+  await pick("Erin");
+  await expect(
+    dialog.getByRole("button", { name: "Bottom seat: Erin", exact: true }),
+  ).toBeVisible();
+  await expect(first).toHaveValue("doug");
 });

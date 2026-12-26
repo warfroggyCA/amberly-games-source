@@ -78,6 +78,8 @@ import type { Placement } from "../domain/types";
 import type { GameAccess } from "../lib/shared-contract";
 import "./scorer-refinements.css";
 import "./amberly.css";
+import { PlayTiles } from "./PlayTiles";
+import Link from "next/link";
 import "./game-screen.css";
 import { GameScorePanel } from "./GameScorePanel";
 import { useGameSounds } from "./useGameSounds";
@@ -244,7 +246,10 @@ export function ScorerApp({
     state.data.games.find((g) => g.id === state.data.activeGameId) ?? null;
   const { control: soundControl, unlock: unlockSounds } = useGameSounds(
     view === "Play" && !replayGameId ? game : null,
-    state.status === "ready" && !state.error && !state.unresolved,
+    state.status === "ready" &&
+      !state.error &&
+      !state.refreshError &&
+      !state.unresolved,
     state.pending > 0,
     state.shared?.member.playerId ?? null,
   );
@@ -806,7 +811,9 @@ export function ScorerApp({
       </>
       <span className="save-state" role="status">
         {state.error
-          ? "Not saved — review the message above"
+          ? state.unresolved
+            ? "Save awaiting confirmation"
+            : "Review the message above"
           : state.pending
             ? shared
               ? "Saving to family history…"
@@ -1356,21 +1363,47 @@ export function ScorerApp({
           <>
             {view === "Home" && (
               <>
-                <section className="home-intro amberly-welcome">
+                <section
+                  className={`home-intro amberly-welcome${shared ? "" : " local-welcome"}`}
+                >
                   <div>
-                    <span className="eyebrow">Scrabble scorekeeper</span>
+                    <span className="eyebrow">
+                      {shared ? "Scrabble scorekeeper" : "Amberly Games"}
+                    </span>
                     <h1>
                       Game night
                       <br />
                       at Amberly.
                     </h1>
                     <p>
-                      Set up a game, keep score, and look back on the words
-                      worth remembering.
+                      {shared
+                        ? "Set up a game, keep score, and look back on the words worth remembering."
+                        : "Open the family table for shared games, Scrabble Gym and the Record Book."}
                     </p>
+                    {!shared && (
+                      <Link
+                        className="button primary open-family"
+                        href="/family"
+                        prefetch={false}
+                      >
+                        Open family games <span aria-hidden="true">→</span>
+                      </Link>
+                    )}
+                  </div>
+                  <div className={shared ? undefined : "local-games"}>
+                    {!shared && (
+                      <>
+                        <PlayTiles />
+                        <h2>Scrabble on this device</h2>
+                        <p>
+                          Play without signing in. Preview scores and players
+                          stay here.
+                        </p>
+                      </>
+                    )}
                     <div className="home-actions">
                       <button
-                        className="button primary"
+                        className={shared ? "button primary" : "button light"}
                         disabled={!canStart}
                         onClick={() => setModal("setup")}
                       >

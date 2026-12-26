@@ -494,6 +494,12 @@ export function FamilyAccess({
           </form>
         </>
       )}
+      {session?.configured && (
+        <p className="family-access-hint">
+          Family superadmins can see your account email, which parts of Amberly
+          you use and estimated active time.
+        </p>
+      )}
     </FamilyWelcome>
   );
 }

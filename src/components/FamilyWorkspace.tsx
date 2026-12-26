@@ -53,7 +53,6 @@ export function FamilyWorkspace({
   );
   const [adminPlayerId, setAdminPlayerId] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
-  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const busy = useRef(false);
   const joinId = useRef<string | null>(null);
@@ -95,11 +94,8 @@ export function FamilyWorkspace({
         return;
       refreshing = true;
       void store.refresh!()
-        .then(() => setRefreshError(null))
-        .catch((e) => {
-          setRefreshError(
-            e instanceof Error ? e.message : "Shared view could not refresh.",
-          );
+        .catch(() => {
+          // One store-owned message covers all routes and clears on recovery.
         })
         .finally(() => {
           refreshing = false;
@@ -133,7 +129,7 @@ export function FamilyWorkspace({
   const signOut = () =>
     act(async () => {
       await hubSignOutGuard.current?.();
-      if (state.pending || state.unresolved)
+      if (state.pending || (state.unresolved && state.status === "ready"))
         throw new Error(
           "Confirm the saved action before signing out. Your entry is still retained on this device.",
         );
@@ -154,10 +150,21 @@ export function FamilyWorkspace({
       </FamilyWelcome>
     );
 
+  const invite = state.accessIssue === "invitation";
   if (state.status !== "ready")
     return (
       <FamilyWelcome
-        title={state.status === "loading" ? "Welcome back." : "Amberly access"}
+        title={
+          state.status === "loading"
+            ? "Welcome back."
+            : invite
+              ? "Join the family"
+              : state.accessIssue === "session"
+                ? "Check your sign-in"
+                : state.accessIssue === "removed"
+                  ? "Family access changed"
+                  : "Let’s reconnect"
+        }
         loading={state.status === "loading"}
       >
         <div className="family-connection">
@@ -167,9 +174,17 @@ export function FamilyWorkspace({
             </p>
           )}
           <p className="family-access-email">{user.email}</p>
-          {state.error && (
+          {state.error && !invite && (
             <p className="family-access-error" role="alert">
-              {state.error}
+              {state.accessIssue === "session"
+                ? "Your sign-in changed or expired. Check which account is signed in before continuing."
+                : state.error}
+            </p>
+          )}
+          {state.unresolved && (
+            <p>
+              Your unfinished save stays on this device. Sign back in with the
+              same account to confirm it.
             </p>
           )}
           {error && (
@@ -179,38 +194,55 @@ export function FamilyWorkspace({
           )}
           {state.status === "error" && (
             <>
-              <p>
-                If a superadmin has added your email, accept your invitation to
-                join the family.
-              </p>
-              <button
-                className="btn primary"
-                disabled={working}
-                onClick={() =>
-                  void act(async () => {
-                    joinId.current ??= crypto.randomUUID();
-                    await familyRequest("/api/family/join", {
-                      requestId: joinId.current,
-                    });
-                    location.reload();
-                  })
-                }
-              >
-                Accept family invitation
-              </button>
-              <button
-                className="btn"
-                disabled={working}
-                onClick={() => location.reload()}
-              >
-                Retry connection
-              </button>
-              <button
-                className="btn quiet"
-                onClick={() => store.exportWorkspace()}
-              >
-                Export retained entry
-              </button>
+              {invite ? (
+                <>
+                  <p>
+                    Invited with this email? Accept to join Amberly. If you used
+                    a different email, sign out to switch accounts.
+                  </p>
+                  <button
+                    className="btn primary"
+                    disabled={working}
+                    onClick={() =>
+                      void act(async () => {
+                        joinId.current ??= crypto.randomUUID();
+                        await familyRequest(
+                          "/api/family/join",
+                          {
+                            requestId: joinId.current,
+                          },
+                          { expectedUserId: user.id },
+                        );
+                        location.reload();
+                      })
+                    }
+                  >
+                    {working
+                      ? "Checking invitation…"
+                      : "Accept family invitation"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="btn primary"
+                  disabled={working}
+                  onClick={() => location.reload()}
+                >
+                  {state.accessIssue === "session"
+                    ? "Check sign-in"
+                    : state.accessIssue === "removed"
+                      ? "Check access"
+                      : "Retry connection"}
+                </button>
+              )}
+              {state.recoverableEntry && (
+                <button
+                  className="btn quiet"
+                  onClick={() => store.exportWorkspace()}
+                >
+                  Export retained entry
+                </button>
+              )}
             </>
           )}
           <button
@@ -228,7 +260,15 @@ export function FamilyWorkspace({
       <PlayerOnboarding
         store={store}
         onSignOut={() => void signOut()}
-        onComplete={() => router.replace("/family")}
+        onComplete={() => {
+          router.replace("/family");
+          window.scrollTo({ top: 0, behavior: "instant" });
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLElement>(".hub-content h1")
+              ?.focus({ preventScroll: true }),
+          );
+        }}
       />
     );
   const renderScorer = (
@@ -365,9 +405,9 @@ export function FamilyWorkspace({
           disabled={!!state.pending || !!state.unresolved}
         />
       )}
-      {(error || refreshError) && (
+      {(error || (state.refreshError && !state.unresolved)) && (
         <p className="error-banner" role="alert">
-          {error ?? refreshError}
+          {error ?? state.refreshError}
         </p>
       )}
       {state.unresolved && (

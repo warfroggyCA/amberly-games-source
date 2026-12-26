@@ -453,6 +453,13 @@ select {
   color: var(--ink);
   font-size: 16px;
 }
+/* iOS native menus ignore min-height. Keep the picker and give its
+   visible control a full touch target even before a value is selected. */
+select:not([multiple]):not([size]) {
+  height: max(44px, 2.75rem);
+  padding-block: 5px;
+  max-width: 100%;
+}
 input:disabled,
 select:disabled {
   opacity: 0.6;

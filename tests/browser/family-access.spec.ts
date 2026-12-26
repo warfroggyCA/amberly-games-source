@@ -131,7 +131,10 @@ test("shared-history loading and connection recovery use the same welcome surfac
     await pendingLoad;
     return route.fulfill({
       status: 403,
-      json: { error: "Accept your Amberly invitation to open shared games." },
+      json: {
+        error: "Accept your Amberly invitation to open shared games.",
+        code: "NOT_A_MEMBER",
+      },
     });
   });
   await page.goto("/family");
@@ -142,20 +145,77 @@ test("shared-history loading and connection recovery use the same welcome surfac
   await fitsPhoneWidth(page);
   finishLoad();
   await expect(
-    page.getByRole("heading", { name: "Amberly access" }),
+    page.getByRole("heading", { name: "Join the family" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Accept family invitation" }),
   ).toBeEnabled();
   await expect(
     page.getByRole("button", { name: "Retry connection" }),
-  ).toBeEnabled();
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Export retained entry" }),
-  ).toBeEnabled();
+  ).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   await fitsPhoneWidth(page);
   await page.screenshot({
     path: testInfo.outputPath("welcome-recovery.png"),
     fullPage: true,
   });
+});
+
+for (const [status, action] of [
+  [503, "Retry connection"],
+  [401, "Check sign-in"],
+  [403, "Check access"],
+] as const)
+  test(
+    "a " +
+      status +
+      " with no invitation code never offers to join or export an empty workspace",
+    async ({ page }) => {
+      await page.route("**/api/auth/session", (route) =>
+        route.fulfill({
+          json: {
+            configured: true,
+            signInMethod: "google",
+            user: {
+              id: "11111111-1111-4111-8111-111111111111",
+              email: "player@example.test",
+            },
+          },
+        }),
+      );
+      await page.route(/\/api\/family(?:\?.*)?$/, (route) =>
+        route.fulfill({ status, body: "" }),
+      );
+      await page.goto("/family");
+      await expect(page.getByRole("button", { name: action })).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: /Accept family invitation|Export retained/,
+        }),
+      ).toHaveCount(0);
+      await expect(page.getByRole("main").getByRole("alert")).toHaveCount(1);
+    },
+  );
+test("the homepage clearly separates family games and local previews", async ({
+  page,
+}) => {
+  await page.route("**/api/auth/session", (route) =>
+    route.fulfill({
+      json: { configured: true, signInMethod: "google", user: null },
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: /New preview game/ }),
+  ).toBeVisible();
+  const family = page.getByRole("link", { name: "Open family games" });
+  await expect(family).toBeInViewport();
+  await family.click();
+  await expect(
+    page.getByRole("button", { name: "Continue with Google" }),
+  ).toBeVisible();
+  await expect(page.getByText(/estimated active time/)).toBeVisible();
 });
