@@ -3,7 +3,12 @@ import {
   normalizeOfficialWord,
   type OfficialWordResult,
 } from "../lib/official-word";
-export class LookupBusyError extends Error {}
+export class LookupBusyError extends Error {
+  constructor() {
+    super("Word checks are busy. Please retry shortly.");
+  }
+}
+export class LookupReserveError extends LookupBusyError {}
 /** Per-instance resource bounds, not a distributed abuse-prevention service. */
 export function createOfficialLookup(
   fetcher = fetchOfficialWord,
@@ -16,6 +21,7 @@ export function createOfficialLookup(
   return async (
     query: string,
     signal?: AbortSignal,
+    caller: "preview" | "family" = "preview",
   ): Promise<OfficialWordResult> => {
     const word = normalizeOfficialWord(query);
     signal?.throwIfAborted();
@@ -29,10 +35,10 @@ export function createOfficialLookup(
         windowStarted = time;
         started = 0;
       }
-      if (pending.size >= 4 || started >= 30)
-        throw new LookupBusyError(
-          "Word checks are busy. Please retry shortly.",
-        );
+      if (pending.size >= 4 || started >= 30) throw new LookupBusyError();
+      // Keep a slot and one batch of eight available for verified family use.
+      if (caller === "preview" && (pending.size >= 3 || started >= 22))
+        throw new LookupReserveError();
       started += 1;
       request = fetcher(word)
         .then((value) => {

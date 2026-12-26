@@ -46,11 +46,15 @@ it("bounds distinct concurrent upstream requests and recovers after completion",
       }),
   );
   const lookup = createOfficialLookup(fetcher);
-  const requests = ["AA", "AB", "AC", "AD"].map((word) => lookup(word));
-  await expect(lookup("AE")).rejects.toBeInstanceOf(LookupBusyError);
+  const requests = ["AA", "AB", "AC", "AD"].map((word) =>
+    lookup(word, undefined, "family"),
+  );
+  await expect(lookup("AE", undefined, "family")).rejects.toBeInstanceOf(
+    LookupBusyError,
+  );
   resolve.forEach((done) => done());
   await Promise.all(requests);
-  const next = lookup("AE");
+  const next = lookup("AE", undefined, "family");
   resolve[4]();
   await expect(next).resolves.toMatchObject({ word: "AE" });
   expect(fetcher).toHaveBeenCalledTimes(5);
@@ -81,9 +85,36 @@ it("caps uncached traffic in a minute but lets existing cache hits through", asy
   for (let index = 0; index < 30; index++)
     await lookup(
       `A${String.fromCharCode(65 + Math.floor(index / 26))}${String.fromCharCode(65 + (index % 26))}`,
+      undefined,
+      "family",
     );
-  await expect(lookup("ZZZ")).rejects.toBeInstanceOf(LookupBusyError);
+  await expect(lookup("ZZZ", undefined, "family")).rejects.toBeInstanceOf(
+    LookupBusyError,
+  );
   await expect(lookup("AAA")).resolves.toMatchObject({ playable: true });
   time = 60000;
-  await expect(lookup("ZZZ")).resolves.toMatchObject({ playable: true });
+  await expect(lookup("ZZZ", undefined, "family")).resolves.toMatchObject({
+    playable: true,
+  });
+});
+
+it("holds one slot for family verification and coalesces across callers", async () => {
+  const releases: Array<() => void> = [];
+  const fetcher = vi.fn(
+    (word: string) =>
+      new Promise<OfficialWordResult>((done) =>
+        releases.push(() => done(result(word))),
+      ),
+  );
+  const lookup = createOfficialLookup(fetcher);
+  const requests = ["AA", "AB", "AC"].map((word) => lookup(word));
+  await expect(lookup("AD")).rejects.toBeInstanceOf(LookupBusyError);
+  const family = lookup("AD", undefined, "family");
+  const coalesced = lookup("AD");
+  await expect(lookup("AE", undefined, "family")).rejects.toBeInstanceOf(
+    LookupBusyError,
+  );
+  releases.forEach((release) => release());
+  await Promise.all([...requests, family, coalesced]);
+  expect(fetcher).toHaveBeenCalledTimes(4);
 });

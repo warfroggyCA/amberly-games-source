@@ -511,7 +511,9 @@ export function createSharedRepository(
   const allowCoaching = options.coachingEnabled ?? coachingAvailable;
   const resolve = options.resolveLexicon ?? resolveLexicon;
   const lexiconDefault = options.defaultLexicon ?? defaultLexicon;
-  const verifyWord = options.verifyWord ?? lookupOfficialWordCached;
+  const verifyWord =
+    options.verifyWord ??
+    ((word: string) => lookupOfficialWordCached(word, undefined, "family"));
   const context: CommandContext = {
     hasLegalMove: (board, rack, lexicon, tileSupply, verifiedWords) => {
       const base = resolve(lexicon);
@@ -2528,6 +2530,16 @@ export function createSharedRepository(
   }
   // Additions are append-only and shared by scorer and Gym. Network work stays
   // outside the family lock; authorization is checked again before insertion.
+  async function requireWordAccess(actor: VerifiedActor, familyId: string) {
+    await transaction(
+      actor,
+      familyId,
+      async (tx) => {
+        await activeMember(tx, actor, familyId, false);
+      },
+      true,
+    );
+  }
   async function readWords(actor: VerifiedActor, familyId: string) {
     return transaction(
       actor,
@@ -2558,8 +2570,15 @@ export function createSharedRepository(
     )
       reject("INVALID_WORDS", "Check one to eight words of 2–15 letters.");
     const wanted = [...new Set(input as string[])];
-    const prior = await readWords(actor, familyId);
-    const confirmed = new Map(prior.map((entry) => [entry.word, entry]));
+    const confirmed = await transaction(
+      actor,
+      familyId,
+      async (tx) => {
+        await activeMember(tx, actor, familyId, false);
+        return knownWords(tx, familyId, wanted);
+      },
+      true,
+    );
     for (const word of wanted) {
       if (confirmed.has(word)) continue;
       let result: OfficialWordResult;
@@ -2609,6 +2628,7 @@ export function createSharedRepository(
     });
   }
   return {
+    requireWordAccess,
     readWords,
     confirmWords,
     readState,

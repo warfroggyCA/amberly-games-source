@@ -2450,6 +2450,7 @@ export function GymLab({
             <OfficialWordSearch
               initialQuery={officialQuery}
               storageScope={profileHistory ? "family" : "device"}
+              accountId={profileHistory ? catalogUserId : undefined}
               onSave={saveLookup}
               onClose={() => setOfficialQuery(null)}
             />

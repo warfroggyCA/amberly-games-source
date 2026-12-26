@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { VerifiedWord } from "../domain/verified-words";
-import { lookupOfficialWord } from "../lib/official-word-client";
+import { lookupOfficialWord, WordCheckBusy } from "../lib/official-word-client";
 import { Modal } from "./Modal";
 import "./official-word-search.css";
 
@@ -15,11 +15,13 @@ type Result = {
 };
 export function OfficialWordSearch({
   initialQuery,
+  accountId,
   onSave,
   onClose,
   storageScope = "device",
 }: {
   initialQuery: string;
+  accountId?: string;
   storageScope?: "device" | "family";
   onSave: (words: VerifiedWord[]) => Promise<boolean>;
   onClose: () => void;
@@ -29,7 +31,7 @@ export function OfficialWordSearch({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
-  const saving = useRef(false);
+  const [saving, setSaving] = useState(false);
   useEffect(() => () => request.current?.abort(), []);
   async function search() {
     if (request.current) return;
@@ -53,7 +55,11 @@ export function OfficialWordSearch({
     try {
       for (const word of words) {
         try {
-          const result = await lookupOfficialWord(word, controller.signal);
+          const result = await lookupOfficialWord(
+            word,
+            controller.signal,
+            accountId,
+          );
           if (controller.signal.aborted) return;
           const evidence: VerifiedWord = {
             word: result.word,
@@ -79,6 +85,17 @@ export function OfficialWordSearch({
                 ? cause.message
                 : "The site could not be checked. Try again.",
           });
+          if (cause instanceof WordCheckBusy) {
+            const remaining = words.slice(checked.length);
+            if (remaining.length)
+              setError(
+                "Still to check — " +
+                  remaining.join(", ") +
+                  ". Retry the list in a minute.",
+              );
+            setResults([...checked]);
+            break;
+          }
         }
         setResults([...checked]);
       }
@@ -86,9 +103,8 @@ export function OfficialWordSearch({
         result.evidence ? [result.evidence] : [],
       );
       if (additions.length) {
-        saving.current = true;
+        setSaving(true);
         const saved = await onSave(additions);
-        saving.current = false;
         if (controller.signal.aborted) return;
         setResults(
           checked.map((result) =>
@@ -116,18 +132,18 @@ export function OfficialWordSearch({
             : "The words could not be saved. Your board letters are kept; retry safely.",
         );
     } finally {
-      saving.current = false;
+      setSaving(false);
       if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
   function close() {
-    if (saving.current) return;
+    if (saving) return;
     request.current?.abort();
     onClose();
   }
   return (
-    <Modal title="Search official site" onClose={close}>
+    <Modal title="Search official site" onClose={close} dismissible={!saving}>
       <p>
         Check Merriam-Webster’s live Scrabble finder. Playable words are saved
         {storageScope === "family"
@@ -208,8 +224,8 @@ export function OfficialWordSearch({
         scoring rules. Earlier scores stay unchanged.
       </p>
       <div className="dialog-actions">
-        <button className="button light" disabled={busy} onClick={close}>
-          Back to board
+        <button className="button light" disabled={saving} onClick={close}>
+          {busy && !saving ? "Cancel search" : "Back to board"}
         </button>
       </div>
     </Modal>

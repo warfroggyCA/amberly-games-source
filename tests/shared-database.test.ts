@@ -1386,6 +1386,12 @@ suite("isolated real PostgreSQL shared family repository", () => {
     const f = await fixture(),
       other = await fixture();
     await expect(
+      repository.requireWordAccess(f.guest, f.familyId),
+    ).resolves.toBeUndefined();
+    await expect(
+      repository.requireWordAccess(other.admin, f.familyId),
+    ).rejects.toMatchObject({ code: "NOT_A_MEMBER" });
+    await expect(
       repository.confirmWords(f.guest, f.familyId, ["ZZNOPE"]),
     ).rejects.toThrow();
     const [first, retry] = await Promise.all([

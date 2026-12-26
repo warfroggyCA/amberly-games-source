@@ -2465,6 +2465,7 @@ export function ScorerApp({
       {officialQuery !== null && game && (
         <OfficialWordSearch
           storageScope={shared ? "family" : "device"}
+          accountId={state.shared?.member.userId}
           initialQuery={officialQuery}
           onClose={() => setOfficialQuery(null)}
           onSave={(words) =>

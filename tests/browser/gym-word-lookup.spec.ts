@@ -111,8 +111,15 @@ test("official lookup preserves tiles, recovers publisher failure, refreshes sco
       }
     };
   }, seed);
-  let unavailable = true;
+  let unavailable = true,
+    reserveBusy = false,
+    busyCalls = 0;
   await page.route("**/api/official-word?*", (route) => {
+    expect(route.request().headers()["x-scrabble-user"]).toBeUndefined();
+    if (reserveBusy) {
+      busyCalls++;
+      return route.fulfill({ status: 429, json: { error: "Busy" } });
+    }
     if (unavailable)
       return route.fulfill({ status: 503, json: { error: "Unavailable" } });
     const word = new URL(route.request().url()).searchParams.get("word")!;
@@ -143,6 +150,17 @@ test("official lookup preserves tiles, recovers publisher failure, refreshes sco
   await page.getByRole("button", { name: "Check Merriam-Webster" }).click();
   await expect(page.locator(".official-results")).toContainText("unavailable");
   unavailable = false;
+  reserveBusy = true;
+  await page.getByLabel("Word or words").fill("CAT, HAT, MAT");
+  await page.getByRole("button", { name: "Check Merriam-Webster" }).click();
+  await expect(page.locator(".official-results")).toContainText(
+    "Try again in a minute",
+  );
+  await expect(page.getByText(/Still to check.*HAT, MAT/)).toBeVisible();
+  await expect(page.getByLabel("Word or words")).toHaveValue("CAT, HAT, MAT");
+  expect(busyCalls).toBe(1);
+  reserveBusy = false;
+  await page.getByLabel("Word or words").fill(move.words.join(", "));
   await page.getByRole("button", { name: "Check Merriam-Webster" }).click();
   await expect(page.locator(".official-results")).toContainText(
     "Verified and saved",
@@ -249,9 +267,12 @@ test("family lookup distinguishes a confirmed word from a failed save and record
       },
     });
   });
-  await page.route("**/api/official-word?*", (route) =>
-    route.fulfill({ json: { ...evidence, playable: true } }),
-  );
+  await page.route("**/api/official-word?*", (route) => {
+    expect(route.request().headers()["x-scrabble-user"]).toBe(
+      family.member.userId,
+    );
+    return route.fulfill({ json: { ...evidence, playable: true } });
+  });
   await page.goto("/gym-lab?from=family");
   await page
     .getByRole("button", { name: "Start practice", exact: true })
