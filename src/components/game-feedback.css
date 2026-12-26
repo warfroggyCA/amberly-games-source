@@ -182,3 +182,147 @@ body .game-screen .table-area > .turn-actions .save-state {
   text-align: center;
   margin: 6px 0;
 }
+
+/* Assisted and stopped games use their own controls instead of disabled
+   letter keys. The board keeps the space above, including the on-table seats. */
+.assisted-play,
+.assisted-options {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.assisted-play {
+  flex: 0 0 auto;
+  margin: 3px auto 0;
+  width: min(100%, 50rem);
+  padding: 4px 8px;
+  border-radius: 10px;
+  color: var(--theme-warm-ink, #59426f);
+  background: var(--theme-warm-surface, #e9e5f0);
+  font-size: 0.875rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+  max-height: 35%;
+  overflow-y: auto;
+}
+.assisted-play .button {
+  line-height: 1.15;
+  min-height: 44px;
+  white-space: normal;
+  padding: 5px 10px;
+}
+.assisted-options {
+  min-width: 0;
+  max-width: 100%;
+}
+.assisted-play span {
+  flex: 1;
+  min-width: 0;
+}
+.ending-outcome {
+  background: var(--theme-surface, #f1ecdf);
+  color: var(--theme-ink, #20352d);
+  padding: 10px 14px;
+  border-radius: 8px;
+}
+.ending-outcome strong,
+.ending-rack {
+  display: block;
+}
+.ending-rack {
+  font-weight: 500;
+  white-space: normal;
+}
+.modal .ending-table :is(th, td) {
+  font-size: 0.9375rem;
+  line-height: 1.35;
+  padding: 10px 4px;
+  font-variant-numeric: tabular-nums;
+}
+.modal .ending-table th {
+  overflow-wrap: anywhere;
+}
+.modal .ending-table thead th {
+  font-size: 0.8125rem;
+}
+.modal .ending-table tbody th {
+  font-weight: 700;
+  color: var(--forest);
+}
+.modal .ending-table :is(th, td):first-child {
+  width: 31%;
+}
+.modal .ending-table :is(th, td):last-child {
+  text-align: right;
+}
+.ending-math {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 0.5em;
+}
+.ending-table td strong {
+  font-size: 1.0625rem;
+}
+.ending-outcome {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 660px) {
+  .assisted-play {
+    font-size: 0.8125rem;
+    gap: 4px;
+    padding: 3px 4px;
+  }
+  .assisted-play .button {
+    font-size: 0.8125rem;
+    padding: 3px 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .assisted-play > strong {
+    flex: 1 0 100%;
+  }
+  .assisted-options {
+    gap: 4px;
+  }
+}
+@media (min-width: 521px) and (max-height: 520px) {
+  .assisted-play {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    font-size: 0.8125rem;
+  }
+  .assisted-play > strong {
+    flex: 0 1 auto;
+  }
+  .assisted-options {
+    flex: 0 1 auto;
+  }
+  .assisted-play .button {
+    font-size: 0.8125rem;
+    padding-inline: 6px;
+  }
+}
+
+/* Let the calculation use its own line when enlarged text no longer fits
+   beside names. Keep the real table for column associations. */
+.ending-breakdown {
+  container-type: inline-size;
+}
+@container (max-width: 15rem) {
+  .ending-breakdown .ending-table :is(th, td) {
+    padding-inline: 2px;
+  }
+  .ending-breakdown .ending-table :is(th, td):first-child {
+    width: auto;
+  }
+  .ending-breakdown .ending-math {
+    flex-direction: column;
+    gap: 0;
+  }
+  .ending-breakdown .ending-table thead th {
+    font-size: 0.75rem;
+  }
+}

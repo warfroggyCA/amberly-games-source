@@ -413,8 +413,10 @@ export function FamilyWorkspace({
       {state.unresolved && (
         <div className="family-pending" role="alert">
           <span>
-            An interrupted save is awaiting confirmation. Retrying checks the
-            same action; it won’t duplicate a score.
+            {state.pending
+              ? "Checking the saved action…"
+              : state.error ||
+                "This entry is saved on this device. Retry to confirm it with the family."}
           </span>
           <button
             className="button primary"

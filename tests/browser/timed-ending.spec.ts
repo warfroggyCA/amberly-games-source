@@ -73,11 +73,31 @@ async function fixture(
   options: {
     loseFinalAck?: boolean;
     corrected?: boolean;
+    assisted?: boolean;
     viewer?: boolean;
   } = {},
 ) {
   const f = await installFixture(page);
   let game = timedRackOut();
+  if (options.assisted) {
+    const initial = createGame(game.definition);
+    if (!initial.ok) throw Error(initial.error.message);
+    const assisted = applyCommand(
+      initial.game,
+      {
+        id: "assist",
+        type: "assist",
+        expectedRevision: 0,
+        racks: {
+          doug: ["R", "E", "A", "D", "I", "N", "G"],
+          erin: ["E", "E", "E", "E", "E", "?", "?"],
+        },
+      },
+      testLexicon,
+    );
+    if (!assisted.ok) throw Error(assisted.error.message);
+    game = assisted.game;
+  }
   if (options.corrected) {
     const corrected = applyCommand(
       game,
@@ -205,6 +225,8 @@ test("timed rack-out validates letters, previews transfer, retries final save on
     .fill("EEEEE??");
   await expect(confirm).toBeEnabled();
   await expect(pool).toContainText("All remaining tiles allocated.");
+  await expect(ending).toContainText("Doug would win");
+  await expect(ending).toContainText("locks these scores");
   const emptyRack = ending.getByLabel("Doug remaining tiles", { exact: true });
   await emptyRack.fill("H");
   await expect(ending.getByRole("alert")).toContainText("Only 0 H tiles");
@@ -415,4 +437,96 @@ test("counts preserve the typed correction and block saving if a newer revision 
   await openCounts(page);
   await expect(counts.getByLabel("Doug actual rack count")).toHaveValue("0");
   await expect(counts.getByLabel("Erin actual rack count")).toHaveValue("6");
+});
+
+test("assisted suggestions require the original scorer and reopen ending review after a rack-out", async ({
+  page,
+}) => {
+  const f = await fixture(page, { assisted: true });
+  const suggestions = page.getByRole("button", {
+    name: "Review suggestions",
+    exact: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "Assisted suggestions" });
+  const play = dialog.getByRole("button", {
+    name: "Play suggestion 1",
+    exact: true,
+  });
+  await suggestions.click();
+  await expect(play).toBeEnabled();
+  f.family.gameAccess[f.game().id].generation++;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(dialog).toContainText("scorer changed");
+  await expect(play).toBeDisabled();
+  await page.keyboard.press("Escape");
+  expect(f.requests).toHaveLength(0);
+  await suggestions.click();
+  await play.click();
+  const ending = page.getByRole("dialog", { name: "Review the ending" });
+  await expect(ending).toBeVisible();
+  expect(f.requests).toHaveLength(1);
+  expect(f.game().pendingEnd).toEqual("assisted");
+  await expect(ending).toContainText("Doug would win");
+  await expect(ending.getByRole("textbox")).toHaveCount(0);
+  await ending.getByRole("button", { name: "Return to game" }).click();
+  await page.getByRole("button", { name: /Review ending/ }).click();
+  await ending.getByRole("button", { name: "Confirm final results" }).click();
+  await expect.poll(() => f.game().status).toBe("finalized");
+  expect(f.requests).toHaveLength(2);
+  expect(f.game().result?.competitiveEligible).toBe(false);
+});
+
+test("leaving stops assisted automation without losing the option to restart", async ({
+  page,
+}) => {
+  // Hold the first real solver message until the host has opened the menu.
+  await page.addInitScript(() => {
+    const Native = window.Worker;
+    let hold = true;
+    window.Worker = class extends Native {
+      postMessage(value: unknown) {
+        if (
+          hold &&
+          value &&
+          typeof value === "object" &&
+          "rack" in value &&
+          "board" in value
+        ) {
+          hold = false;
+          window.addEventListener(
+            "release-search",
+            () => super.postMessage(value),
+            { once: true },
+          );
+          document.documentElement.dataset.searchHeld = "yes";
+          return;
+        }
+        super.postMessage(value);
+      }
+    };
+  });
+  const f = await fixture(page, { assisted: true });
+  const automatic = page.getByRole("button", {
+    name: "Auto-finish",
+    exact: true,
+  });
+  await automatic.click();
+  await expect(page.locator("html")).toHaveAttribute("data-search-held", "yes");
+  await expect(
+    page.getByRole("button", { name: "Pause automation" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Open game menu" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("release-search")));
+  await page.keyboard.press("Escape");
+  await expect(automatic).toBeEnabled();
+  expect(f.requests).toHaveLength(0);
+  await automatic.click();
+  await expect(
+    page.getByRole("dialog", { name: "Review the ending" }),
+  ).toBeVisible();
+  expect(f.game().turns).toHaveLength(1);
+  expect(f.requests).toHaveLength(1);
+  expect(f.game().result).toBeNull();
 });

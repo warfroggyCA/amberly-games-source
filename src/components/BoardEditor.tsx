@@ -1156,7 +1156,9 @@ export function BoardEditor({
               )}
             </div>
           )}
-        {fitScreen ? (
+        {fitScreen &&
+        (game.assistance || game.pendingEnd) &&
+        !privateTesting ? null : fitScreen ? (
           <footer className="persistent-entry-bar">
             <span
               role="group"

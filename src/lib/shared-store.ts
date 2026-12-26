@@ -92,7 +92,7 @@ export async function familyRequest<T>(
     throw new FamilyRequestError(
       body === undefined || path !== "/api/family"
         ? "The connection was interrupted. Please try again."
-        : "The connection was interrupted. Your entry is retained. Retry the saved action before recording anything else.",
+        : "The connection was interrupted. Your entry is kept. Retrying won’t duplicate it.",
       0,
     );
   } finally {

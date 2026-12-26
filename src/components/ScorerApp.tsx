@@ -107,6 +107,7 @@ type TableReview = {
 } & (
   | { type: "counts"; origin: "bag" | "end" | "assist" }
   | { type: "end" | "assist" | "recover-clock" }
+  | { type: "suggestions"; moves: ScoredMove[] }
   | { type: "extra-tiles"; placements: Placement[] }
 );
 type TurnAction = CorrectionBasis & {
@@ -177,6 +178,8 @@ export function ScorerApp({
   } = store;
   const shared = store.mode === "shared";
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  // A retained action has one recovery notice at the workspace level.
+  const saveError = shared && state.unresolved ? null : state.error;
   const allowed = (key: MemberPermission) =>
     !shared || hasPermission(state.shared?.member, key);
   const canStart = allowed("startGames") && allowed("scoreGames");
@@ -212,7 +215,6 @@ export function ScorerApp({
     | TableReview
     | TurnAction
     | "examples"
-    | "suggestions"
     | null
   >(initialNewGame && canStart ? "setup" : null);
   // Bind consent to the snapshot the scorer reviewed, even if the next
@@ -237,14 +239,13 @@ export function ScorerApp({
   );
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [running, setRunning] = useState(false);
-  const runningRef = useRef(false);
-  const controller = useRef<AbortController | null>(null);
-  const [searchNote, setSearchNote] = useState("");
-  const [suggestions, setSuggestions] = useState<{
-    game: GameState;
-    moves: ScoredMove[];
+  const runningRef = useRef<AbortController | null>(null);
+  const [search, setSearch] = useState<{
+    mode: "review" | "next" | "all";
+    note: string;
   } | null>(null);
+  const running = search !== null;
+  const suggestions = table?.type === "suggestions" ? table : null;
   const game =
     state.data.games.find((g) => g.id === state.data.activeGameId) ?? null;
   const { control: soundControl, unlock: unlockSounds } = useGameSounds(
@@ -262,8 +263,8 @@ export function ScorerApp({
   useEffect(() => {
     void loadPreview().catch((e) => setError(errorText(e)));
     return () => {
-      runningRef.current = false;
-      controller.current?.abort();
+      runningRef.current?.abort();
+      runningRef.current = null;
     };
   }, [loadPreview]);
 
@@ -521,97 +522,107 @@ export function ScorerApp({
       if (initialNewGame) onNavigate?.("/family/scrabble?view=play");
     }
   }
-  async function autoFinish(all: boolean) {
-    if (!game?.assistance || runningRef.current) return;
-    runningRef.current = true;
-    setRunning(true);
+  function pauseAutomation() {
+    runningRef.current?.abort();
+    runningRef.current = null;
+    setSearch(null);
+  }
+  // Each run owns its worker, pause and cleanup. A late completion must never
+  // stop a newer run or replace an intervening menu with an old result.
+  async function searchAssisted(mode: "review" | "next" | "all") {
+    if (
+      !game?.assistance ||
+      game.pendingEnd ||
+      !live ||
+      runningRef.current ||
+      busyRef.current
+    )
+      return;
+    const job = new AbortController();
+    runningRef.current = job;
+    const currentRun = () => runningRef.current === job && !job.signal.aborted;
     setError(null);
     try {
       let current = game;
-      let steps = 0;
-      while (
-        runningRef.current &&
-        current.status === "active" &&
-        !current.pendingEnd &&
-        steps < 128
-      ) {
-        controller.current = new AbortController();
-        setSearchNote(
-          `Finding ${nameOf(current, current.currentPlayerId)}’s highest-scoring move in this game’s word list…`,
-        );
-        const search = await searchMoves(
+      for (let steps = 0; steps < 128; steps++) {
+        if (
+          !currentRun() ||
+          !current.assistance ||
+          current.status !== "active" ||
+          current.pendingEnd
+        )
+          return;
+        const snapshot = tableAt(current);
+        setSearch({
+          mode,
+          note: `Finding moves for ${nameOf(current, current.currentPlayerId)}…`,
+        });
+        const result = await searchMoves(
           current.board,
-          current.assistance!.racks[current.currentPlayerId],
-          controller.current.signal,
+          current.assistance.racks[current.currentPlayerId],
+          job.signal,
           getTileSupply(current),
           current.lexicon,
           current.verifiedWords,
         );
-        if (!runningRef.current) break;
-        if (search.status !== "complete")
+        if (!currentRun()) return;
+        if (result.status !== "complete")
           throw new Error(
-            "The move search did not complete. No move or pass was recorded; you can try again.",
+            "The search did not finish. No move or pass was recorded for this turn. You can try again.",
           );
-        const best = search.moves[0];
+        if (mode === "review") {
+          setModal({ ...snapshot, type: "suggestions", moves: result.moves });
+          return;
+        }
+        const best = result.moves[0];
         const next = await execute(
           best
             ? { type: "play", placements: best.placements }
             : { type: "assisted-pass", solverVersion: SOLVER_VERSION },
           current,
+          snapshot.basis,
         );
-        if (!next) break;
+        if (!currentRun() || !next) return;
+        if (next.pendingEnd) {
+          openEnding(next);
+          return;
+        }
+        if (mode === "next") return;
+        const player = nameOf(current, current.currentPlayerId);
+        setSearch({
+          mode,
+          note: best
+            ? `${player} played ${best.words.map((w) => w.word).join(" + ")} for ${best.score}.`
+            : `${player} passed. No legal move found.`,
+        });
         current = next;
-        steps++;
-        setSearchNote(
-          best
-            ? `${nameOf(current, current.turns.at(-1)!.playerId)} played ${best.words.map((w) => w.word).join(" + ")} for ${best.score}.`
-            : "No legal placement in this game’s word list. Pass recorded.",
-        );
-        if (!all) break;
         await new Promise((resolve) => setTimeout(resolve, 350));
       }
-      if (current.pendingEnd && runningRef.current) openEnding(current);
-      if (steps === 128)
+      if (currentRun())
         throw new Error(
           "Automatic play paused at its safety limit. The saved sequence can be reviewed.",
         );
     } catch (e) {
-      if (runningRef.current) setError(errorText(e));
+      if (currentRun()) setError(errorText(e));
     } finally {
-      runningRef.current = false;
-      setRunning(false);
-      controller.current = null;
+      if (runningRef.current === job) {
+        runningRef.current = null;
+        setSearch(null);
+      }
     }
   }
-  async function showSuggestions() {
-    if (!game?.assistance || runningRef.current) return;
-    runningRef.current = true;
-    setRunning(true);
-    setError(null);
-    controller.current = new AbortController();
-    try {
-      const search = await searchMoves(
-        game.board,
-        game.assistance.racks[game.currentPlayerId],
-        controller.current.signal,
-        getTileSupply(game),
-        game.lexicon,
-        game.verifiedWords,
-      );
-      if (!runningRef.current) return;
-      if (search.status !== "complete")
-        throw new Error(
-          "The search did not finish. No suggestions or pass were recorded.",
-        );
-      setSuggestions({ game, moves: search.moves });
-      setModal("suggestions");
-    } catch (e) {
-      if (runningRef.current) setError(errorText(e));
-    } finally {
-      runningRef.current = false;
-      setRunning(false);
-      controller.current = null;
-    }
+  async function playSuggestion(move?: ScoredMove) {
+    if (!suggestions || staleTable || busyRef.current) return;
+    const next = await execute(
+      move
+        ? { type: "play", placements: move.placements }
+        : { type: "assisted-pass", solverVersion: SOLVER_VERSION },
+      suggestions.game,
+      suggestions.basis,
+    );
+    if (!next) return;
+    if (next.pendingEnd) openEnding(next);
+    else setModal(null);
   }
   const readOnly = !!game && shared && !store.canScore?.(game.id);
   const draftWrite = useScoringDraft(
@@ -683,10 +694,13 @@ export function ScorerApp({
   const buddyScope = `${state.shared?.member.userId ?? "local"}:${game?.id}`;
   const buddyHeld =
     !!game?.definition.wordBuddy &&
+    !game.assistance &&
     (buddyHold === null || buddyHold.includes(buddyScope));
-  const Editor = game?.definition.wordBuddy
-    ? WordBuddyScorer
-    : AnimatedBoardEditor;
+  const Editor =
+    game?.definition.wordBuddy &&
+    (!game.assistance || game.status === "finalized")
+      ? WordBuddyScorer
+      : AnimatedBoardEditor;
   const livePreview = useLiveDraft(
     view === "Play" && shared && !replayGameId && !buddyHeld ? game : null,
     game ? state.data.drafts[game.id] : undefined,
@@ -694,6 +708,23 @@ export function ScorerApp({
     liveContext,
   );
   const live = game?.status === "active" && !readOnly;
+  useEffect(() => {
+    const stopWhenHidden = () => {
+      if (document.hidden) runningRef.current?.abort();
+    };
+    document.addEventListener("visibilitychange", stopWhenHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", stopWhenHidden);
+      runningRef.current?.abort();
+    };
+  }, [
+    view,
+    replayGameId,
+    game?.id,
+    correctionAccess?.generation,
+    correctionAccess?.scorerUserId,
+    live,
+  ]);
   function openTurnAction(type: TurnAction["type"]) {
     if (!game || busyRef.current || runningRef.current || readOnly || hasDraft)
       return;
@@ -814,40 +845,31 @@ export function ScorerApp({
             disabled={busy || running || readOnly || !!draftWrite.active}
             onStart={freshGame || readOnly ? undefined : startClock}
           />
-          <button
-            className="tabletop-tool"
-            aria-label="Skip turn"
-            title="Skip turn"
-            disabled={
-              busy ||
-              running ||
-              hasDraft ||
-              !!game.pendingEnd ||
-              !!game.assistance ||
-              !live
-            }
-            onClick={() => openTurnAction("pass")}
-          >
-            <TabletopIcon name="pass" />
-            <span>Skip turn</span>
-          </button>
-          <button
-            className="tabletop-tool"
-            aria-label="Exchange tiles"
-            title="Exchange tiles"
-            disabled={
-              busy ||
-              running ||
-              hasDraft ||
-              !!game.pendingEnd ||
-              !!game.assistance ||
-              !live
-            }
-            onClick={() => openTurnAction("exchange")}
-          >
-            <TabletopIcon name="exchange" />
-            <span>Exchange</span>
-          </button>
+          {!game.assistance && !game.pendingEnd && (
+            <>
+              {" "}
+              <button
+                className="tabletop-tool"
+                aria-label="Skip turn"
+                title="Skip turn"
+                disabled={busy || running || hasDraft || !live}
+                onClick={() => openTurnAction("pass")}
+              >
+                <TabletopIcon name="pass" />
+                <span>Skip turn</span>
+              </button>
+              <button
+                className="tabletop-tool"
+                aria-label="Exchange tiles"
+                title="Exchange tiles"
+                disabled={busy || running || hasDraft || !live}
+                onClick={() => openTurnAction("exchange")}
+              >
+                <TabletopIcon name="exchange" />
+                <span>Exchange</span>
+              </button>
+            </>
+          )}{" "}
           <button
             className="tabletop-tool"
             aria-label={game.status === "paused" ? "Resume game" : "Pause game"}
@@ -1026,9 +1048,9 @@ export function ScorerApp({
               </button>
             )}
           </nav>
-          {(error || state.error) && (
+          {(error || saveError) && (
             <p className="error-banner" role="alert">
-              {error ?? state.error}
+              {error ?? saveError}
             </p>
           )}
           {accountControls}
@@ -1164,6 +1186,7 @@ export function ScorerApp({
           className="button light"
           onClick={() => {
             setPanelOpen(false);
+            pauseAutomation();
             leaveBoard(() => {
               if (returnView) setView(returnView);
               else if (onNavigate) onNavigate("/family/history");
@@ -1246,6 +1269,7 @@ export function ScorerApp({
   );
   const beginPanel = view === "Play" &&
     freshGame &&
+    !state.unresolved &&
     (!shared ||
       (state.shared?.gameAccess[game!.id]?.canScore &&
         state.shared.gameAccess[game!.id].scorerUserId ===
@@ -1274,16 +1298,11 @@ export function ScorerApp({
             {game && nameOf(game, game.currentPlayerId)} goes first. The clock
             starts when you’re ready.
           </p>
-          {(state.pending > 0 || state.unresolved) && (
-            <p role="status">
-              Waiting for the saved start to be confirmed. If interrupted, use
-              Retry saved action above.
-            </p>
-          )}
+          {state.pending > 0 && <p role="status">Confirming the start…</p>}
           <button
             type="button"
             className="button primary"
-            disabled={busy || running || !!state.pending || !!state.unresolved}
+            disabled={busy || running || !!state.pending}
             onClick={startClock}
           >
             Begin play <span aria-hidden="true">→</span>
@@ -1329,8 +1348,14 @@ export function ScorerApp({
       >
         {beginPanel}
         <AmberlyHeader
-          onHome={goHome}
-          onMenu={() => setModal("game-menu")}
+          onHome={() => {
+            pauseAutomation();
+            goHome();
+          }}
+          onMenu={() => {
+            pauseAutomation();
+            setModal("game-menu");
+          }}
           menuOpen={modal === "game-menu"}
           menuLabel="Open game menu"
         >
@@ -1341,9 +1366,9 @@ export function ScorerApp({
           </div>
         </AmberlyHeader>
         <main>
-          {(error || state.error) && (
+          {(error || saveError) && (
             <p className="error-banner" role="alert">
-              {error ?? state.error}
+              {error ?? saveError}
             </p>
           )}
           {!compactReturn && returnNavigation}
@@ -1375,8 +1400,14 @@ export function ScorerApp({
       )}
       <AmberlyHeader
         homeHref={shared ? "/family" : "/"}
-        onHome={goHome}
-        onMenu={() => setModal("game-menu")}
+        onHome={() => {
+          pauseAutomation();
+          goHome();
+        }}
+        onMenu={() => {
+          pauseAutomation();
+          setModal("game-menu");
+        }}
         menuOpen={modal === "game-menu"}
         menuLabel="Open game menu"
       >
@@ -1446,9 +1477,9 @@ export function ScorerApp({
             </div>
           </Modal>
         )}
-        {(error || (state.error && draftWrite.active?.phase !== "blocked")) && (
+        {(error || (saveError && draftWrite.active?.phase !== "blocked")) && (
           <div className="error-banner" role="alert">
-            <span>{error ?? state.error}</span>
+            <span>{error ?? saveError}</span>
             {error && (
               <button
                 aria-label="Dismiss message"
@@ -1823,74 +1854,6 @@ export function ScorerApp({
                         in history, excluded from player records
                       </p>
                     )}
-                    {game.assistance && (
-                      <div className="assistance-banner">
-                        <div>
-                          <strong>
-                            {game.status === "finalized"
-                              ? "Finished with assistance"
-                              : "Assisted finishing"}{" "}
-                            · current racks only
-                          </strong>
-                          <p>
-                            {searchNote ||
-                              "All play after assistance starts is excluded from human achievements."}
-                          </p>
-                        </div>
-                        {live && !game.pendingEnd && (
-                          <div className="game-actions">
-                            {running ? (
-                              <button
-                                className="button light"
-                                onClick={() => {
-                                  runningRef.current = false;
-                                  controller.current?.abort();
-                                  setRunning(false);
-                                }}
-                              >
-                                Pause automation
-                              </button>
-                            ) : (
-                              <>
-                                <button
-                                  className="button light"
-                                  disabled={busy}
-                                  onClick={() => void showSuggestions()}
-                                >
-                                  Review suggestions
-                                </button>
-                                <button
-                                  className="button light"
-                                  disabled={busy}
-                                  onClick={() => void autoFinish(false)}
-                                >
-                                  Next assisted turn
-                                </button>
-                                <button
-                                  className="button primary"
-                                  disabled={busy}
-                                  onClick={() => void autoFinish(true)}
-                                >
-                                  Auto-finish
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {game.pendingEnd && !game.result && (
-                      <div className="inline-message">
-                        Play has reached its ending condition. Review leftover
-                        tiles and confirm the result.{" "}
-                        <button
-                          className="text-button"
-                          onClick={() => openEnding()}
-                        >
-                          Review ending →
-                        </button>
-                      </div>
-                    )}
                   </div>
                   <div className="play-layout resizable-play panel-hidden">
                     <div className="table-area">
@@ -1985,6 +1948,90 @@ export function ScorerApp({
                           !!(await execute({ type: "play", placements }))
                         }
                       />
+                      {fitGame && (game.assistance || game.pendingEnd) && (
+                        <section
+                          className="assisted-play"
+                          aria-label={
+                            game.pendingEnd
+                              ? "End of play"
+                              : "Assisted finishing"
+                          }
+                        >
+                          {game.pendingEnd ? (
+                            <>
+                              <strong>
+                                {game.assistance
+                                  ? "Assisted play complete"
+                                  : game.pendingEnd === "natural"
+                                    ? "Rack empty"
+                                    : "No more plays"}
+                              </strong>
+                              {!game.assistance && game.status === "active" && (
+                                <button
+                                  className="button light"
+                                  disabled={
+                                    busy ||
+                                    running ||
+                                    hasDraft ||
+                                    !game.turns.length
+                                  }
+                                  onClick={() => openTurnAction("undo")}
+                                >
+                                  Undo last turn
+                                </button>
+                              )}
+                              <button
+                                className="button primary"
+                                disabled={busy || running}
+                                onClick={() => openEnding()}
+                              >
+                                Review ending
+                              </button>
+                            </>
+                          ) : search ? (
+                            <>
+                              <span role="status">{search.note}</span>
+                              <button
+                                className="button light"
+                                onClick={pauseAutomation}
+                              >
+                                {search.mode === "all"
+                                  ? "Pause automation"
+                                  : "Cancel search"}
+                              </button>
+                            </>
+                          ) : game.status === "paused" ? (
+                            <strong>Assisted play paused</strong>
+                          ) : (
+                            <>
+                              <strong>Assisted · no new draws</strong>
+                              <div className="assisted-options">
+                                <button
+                                  className="button light"
+                                  disabled={busy}
+                                  onClick={() => void searchAssisted("review")}
+                                >
+                                  Review suggestions
+                                </button>
+                                <button
+                                  className="button light"
+                                  disabled={busy}
+                                  onClick={() => void searchAssisted("next")}
+                                >
+                                  Play one turn
+                                </button>
+                                <button
+                                  className="button primary"
+                                  disabled={busy}
+                                  onClick={() => void searchAssisted("all")}
+                                >
+                                  Auto-finish
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </section>
+                      )}
                       {!fitGame && turnActions}
                     </div>
                     <GameScorePanel
@@ -2181,15 +2228,26 @@ export function ScorerApp({
             : "Local preview · saved on this device"}
         </span>
       </footer>
-      {modal === "suggestions" && suggestions && (
-        <Modal title="Assisted suggestions" onClose={() => setModal(null)} wide>
+      {suggestions && (
+        <Modal
+          title="Assisted suggestions"
+          onClose={closeTurnAction}
+          dismissible={!busy}
+          wide
+        >
+          {tableError && (
+            <p role="alert" className="inline-message">
+              {tableError}
+            </p>
+          )}
           <p>
             {nameOf(suggestions.game, suggestions.game.currentPlayerId)} ·
             Ranked by complete turn score within{" "}
             {lexiconDetails(suggestions.game.lexicon).count.toLocaleString(
               "en-US",
             )}{" "}
-            words in this game’s list. These are assisted moves.
+            words in this game’s list. Equal scores are tied. Ranking does not
+            account for future turns.
           </p>
           <div className="suggestion-list">
             {suggestions.moves.map((move, i) => (
@@ -2210,18 +2268,8 @@ export function ScorerApp({
                 </div>
                 <button
                   className="button primary"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (
-                      await execute(
-                        { type: "play", placements: move.placements },
-                        suggestions.game,
-                      )
-                    ) {
-                      setModal(null);
-                      setSuggestions(null);
-                    }
-                  }}
+                  disabled={busy || staleTable}
+                  onClick={() => void playSuggestion(move)}
                 >
                   Play suggestion {i + 1}
                 </button>
@@ -2236,27 +2284,12 @@ export function ScorerApp({
               </p>
               <button
                 className="button primary"
-                disabled={busy}
-                onClick={async () => {
-                  if (
-                    await execute(
-                      { type: "assisted-pass", solverVersion: SOLVER_VERSION },
-                      suggestions.game,
-                    )
-                  ) {
-                    setModal(null);
-                    setSuggestions(null);
-                  }
-                }}
+                disabled={busy || staleTable}
+                onClick={() => void playSuggestion()}
               >
                 Record assisted pass
               </button>
             </>
-          )}
-          {error && (
-            <p role="alert" className="inline-message">
-              {error}
-            </p>
           )}
         </Modal>
       )}
@@ -2833,9 +2866,11 @@ function Ending({
         <>
           <p>
             {mode === "assist"
-              ? "Enter each player’s actual rack. The app will continue in play order using these tiles only, with no new draws. Suggestions and all later play remain assisted."
+              ? "Enter each player’s actual rack. There are no new draws. Confirming switches this game to assisted play permanently. The result stays out of competitive records."
               : game.pendingEnd
-                ? "Play has reached its ending condition. Check the remaining racks and final adjustments before confirming."
+                ? game.assistance
+                  ? "The scores below use the remaining assisted racks. Check the final adjustments before confirming."
+                  : "Play has reached its ending condition. Check the remaining racks and final adjustments before confirming."
                 : "This game will be marked ended early. Remaining rack values are deducted, and the result stays outside normal competitive records."}
           </p>
           {mode === "assist" && (
@@ -2847,33 +2882,38 @@ function Ending({
               transfer.
             </p>
           )}
-          <UnassignedRackTiles game={game} input={input} />
-          <div className="rack-fields">
-            {game.order.map((p) => (
-              <div key={p}>
-                <TileRackInput
-                  label={`${nameOf(game, p)} remaining tiles`}
-                  value={input[p]}
-                  availableTiles={availableRackTiles(
-                    game.board,
-                    getTileSupply(game),
-                    game.order
-                      .filter((id) => id !== p)
-                      .map((id) => input[id] ?? ""),
-                  )}
-                  onChange={(value) => setInput({ ...input, [p]: value })}
-                  readOnly={!!game.assistance || busy || blocked}
-                />
-                <small className="rack-expected">
-                  {game.expectedRackCounts[p]}{" "}
-                  {game.expectedRackCounts[p] === 1 ? "tile" : "tiles"} expected
-                </small>
+          {!game.assistance && (
+            <>
+              <UnassignedRackTiles game={game} input={input} />
+              <div className="rack-fields">
+                {game.order.map((p) => (
+                  <div key={p}>
+                    <TileRackInput
+                      label={`${nameOf(game, p)} remaining tiles`}
+                      value={input[p]}
+                      availableTiles={availableRackTiles(
+                        game.board,
+                        getTileSupply(game),
+                        game.order
+                          .filter((id) => id !== p)
+                          .map((id) => input[id] ?? ""),
+                      )}
+                      onChange={(value) => setInput({ ...input, [p]: value })}
+                      readOnly={busy || blocked}
+                    />
+                    <small className="rack-expected">
+                      {game.expectedRackCounts[p]}{" "}
+                      {game.expectedRackCounts[p] === 1 ? "tile" : "tiles"}{" "}
+                      expected
+                    </small>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <p className="muted">
-            Use ? for a physical blank. Spaces between letters are ignored.
-          </p>
+              <p className="muted">
+                Use ? for a physical blank. Spaces between letters are ignored.
+              </p>
+            </>
+          )}
           {!game.assistance && (
             <button
               className="text-button"
@@ -2884,32 +2924,65 @@ function Ending({
             </button>
           )}
           {result && (
-            <div className="table-scroll">
-              <table className="ending-table">
-                <thead>
-                  <tr>
-                    <th>Player</th>
-                    <th>Score</th>
-                    <th>Leftovers</th>
-                    <th>Transfer</th>
-                    <th>Final</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {game.order.map((p) => (
-                    <tr key={p}>
-                      <th>{nameOf(game, p)}</th>
-                      <td>{game.scores[p]}</td>
-                      <td>−{result.adjustments[p].deduction}</td>
-                      <td>+{result.adjustments[p].transfer}</td>
-                      <td>
-                        <strong>{result.scores[p]}</strong>
-                      </td>
+            <>
+              <div className="table-scroll ending-breakdown">
+                <table className="ending-table">
+                  <caption className="sr-only">
+                    Score after rack deductions and transfers
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th>Player</th>
+                      <th>Score − rack + transfer</th>
+                      <th>Final</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {game.order.map((p) => (
+                      <tr key={p}>
+                        <th scope="row">
+                          {nameOf(game, p)}
+                          {game.assistance && (
+                            <small className="ending-rack">
+                              {game.assistance.racks[p].join(" ") ||
+                                "Empty rack"}
+                            </small>
+                          )}
+                        </th>
+                        <td>
+                          <span className="ending-math">
+                            <span>{game.scores[p]}</span>
+                            <span>−{result.adjustments[p].deduction}</span>
+                            <span>+{result.adjustments[p].transfer}</span>
+                          </span>
+                        </td>
+                        <td>
+                          <strong>{result.scores[p]}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="ending-outcome" role="status">
+                <strong>
+                  {game.mode === "solo"
+                    ? `Final score · ${result.scores[game.order[0]]}`
+                    : result.winnerIds.length === 1
+                      ? `${nameOf(game, result.winnerIds[0])} would win with ${result.scores[result.winnerIds[0]]} ${Math.abs(result.scores[result.winnerIds[0]]) === 1 ? "point" : "points"}.`
+                      : `${result.winnerIds.map((id) => nameOf(game, id)).join(" & ")} would tie at ${result.scores[result.winnerIds[0]]}.`}
+                </strong>{" "}
+                {result.winnerIds.length === 1 &&
+                  game.order.some(
+                    (id) =>
+                      id !== result.winnerIds[0] &&
+                      result.scores[id] === result.scores[result.winnerIds[0]],
+                  ) &&
+                  "Tied final scores go to the higher score before adjustments. "}
+                Confirming locks these scores. Return to the game to check a
+                turn first.
+              </p>
+            </>
           )}
           {(invalid || (checked && !checked.ok) || error) && (
             <p className="inline-message" role="status">
