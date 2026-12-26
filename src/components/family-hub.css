@@ -294,12 +294,21 @@
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+/* A wrapping flex line inside a button can retain its previous height
+   across WebKit rotations. Give the time its own row on narrow screens. */
 .hub-recent-game .hub-progress {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px 18px;
   line-height: 1.4;
+}
+@media (min-width: 651px) {
+  .hub-recent-game .hub-progress {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .hub-progress time {
+    text-align: end;
+  }
 }
 .hub-progress time {
   color: var(--muted);

@@ -196,6 +196,27 @@ test("simultaneous games with the same players have identifiable shortcuts and s
       ),
     )
     .toBeLessThanOrEqual(1);
+  // In WebKit a native grid button can keep its old height when an
+  // inner time wraps. Check the entire label after both rotations.
+  for (const width of [320, 820, 320]) {
+    await page.setViewportSize({ width, height: width === 820 ? 1180 : 568 });
+    await expect
+      .poll(
+        () =>
+          entries.evaluateAll((rows) =>
+            rows.every((row) => {
+              const end = row.lastElementChild!.getBoundingClientRect().bottom;
+              return (
+                end + 8 <= row.getBoundingClientRect().bottom &&
+                row.scrollHeight <= row.clientHeight + 1 &&
+                row.scrollWidth <= row.clientWidth + 1
+              );
+            }),
+          ),
+        { timeout: 3000 },
+      )
+      .toBe(true);
+  }
   await entries.filter({ hasText: "1 turn" }).click();
   await expect(page).toHaveURL(/\/family\/scrabble\?view=play$/);
   expect(read.at(-1)).toBe(early.id);
