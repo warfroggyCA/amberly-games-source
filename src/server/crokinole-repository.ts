@@ -56,6 +56,24 @@ function canonical(x: unknown): string {
   return JSON.stringify(x);
 }
 const json = (tx: Tx, x: unknown) => tx.json(JSON.parse(JSON.stringify(x)));
+// The previous release also reads game.definition.id before retrieving the
+// current journal, permissions and draft. Keep that location for rollback.
+type StoredReceipt = Omit<CrokinoleMutationResult, "game"> & {
+  game?: CrokinoleGame | { definition: { id: string }; receiptVersion: 1 };
+};
+function storedReceipt(result: CrokinoleMutationResult): StoredReceipt {
+  if (result.game)
+    return {
+      game: {
+        definition: { id: result.game.definition.id },
+        receiptVersion: 1,
+      },
+    };
+  // The fingerprint identifies the draft operation. Retry re-reads the draft
+  // only after verifying the scorer. Do not duplicate private entry values.
+  if (result.draft) return {};
+  return result;
+}
 const reason = (x: unknown) => {
   if (typeof x !== "string" || !x.trim() || x.length > 500)
     fail("INVALID_REASON", "Enter a reason of 1–500 characters.");
@@ -457,15 +475,31 @@ export function createCrokinoleRepository(
                 "This request ID was already used for a different action.",
                 409,
               );
-            const response = prior.response as CrokinoleMutationResult;
+            const { game: recorded, ...response } =
+              prior.response as StoredReceipt;
             if (response.removedGameId && who.role !== "superadmin")
               fail("FORBIDDEN", "Test games are superadmin-only.", 403);
-            if (response.game) {
-              const current = await currentGame(
-                tx,
-                familyId,
-                response.game.definition.id,
-              );
+            if (recorded) {
+              const gameId = recorded.definition?.id;
+              const expectedId =
+                op.type === "rematch"
+                  ? op.newGameId
+                  : op.type === "create-game"
+                    ? op.definition?.id
+                    : "gameId" in op
+                      ? op.gameId
+                      : undefined;
+              if (
+                !id(gameId) ||
+                gameId !== expectedId ||
+                ("receiptVersion" in recorded && recorded.receiptVersion !== 1)
+              )
+                fail(
+                  "INVALID_RECEIPT",
+                  "This saved action needs a compatible reader.",
+                  409,
+                );
+              const current = await currentGame(tx, familyId, gameId);
               const a = await access(tx, familyId, current.row, who);
               return {
                 ...response,
@@ -958,7 +992,7 @@ export function createCrokinoleRepository(
               );
             }
           }
-          await tx`insert into scrabble.requests(family_id,actor_id,request_id,fingerprint,response) values(${familyId}::uuid,${actor.userId}::uuid,${requestId},${fingerprint},${json(tx, response)})`;
+          await tx`insert into scrabble.requests(family_id,actor_id,request_id,fingerprint,response) values(${familyId}::uuid,${actor.userId}::uuid,${requestId},${fingerprint},${json(tx, storedReceipt(response))})`;
           return response;
         });
       } catch (error) {

@@ -109,3 +109,28 @@ The [earlier dual-asset validation](scarlett-journey-validation.md) is retained 
 historical evidence. Run `node scripts/prepare-scarlett-animation.mjs` to reproduce
 the selected shared asset with the pinned installation. Static asset transfer
 remains separate from the F4 database measurements above.
+
+## Crokinole retry storage (December 26)
+
+For new match changes, `scrabble.requests.response` stores a versioned
+`game.definition.id` reference. The request key and fingerprint still identify
+the exact actor, family and operation. A retry reads the verified game and
+current scoring rights under the existing lock. A draft save stores an empty
+acknowledgement and can only return the current scorer’s draft after rechecking
+access. The palette, defaults and removal acknowledgement formats are unchanged.
+
+The previous reader follows that same reference and re-fetches the current
+draft. There is no backfill, migration, expiry, journal truncation or change to
+the response sent to the caller. Unknown versions and mismatched game IDs
+reject. The mixed-receipt PostgreSQL case covers the original full response,
+a compact reference, a later round, a scorer change and a private draft.
+
+In isolated PostgreSQL 17 on the Mac, we created one synthetic two-player,
+fixed-100-round game and recorded 100 rounds of 10 and 5. We summed the UTF-8
+lengths of JSON.stringify of the 101 response objects read back from the
+requests table. Baseline `22b8905` used 2,757,422 bytes. The same workload
+used 8,888 bytes with the new writer. The final game serialized to 53,587
+bytes in each run. Retrying game creation with the old repository reader
+returned the identical completed game, access and draft as the new reader.
+This measures one serialized field. It excludes database overhead, compression,
+network transfer, real household activity and provider billing.
