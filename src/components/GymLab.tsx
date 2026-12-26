@@ -1,4 +1,5 @@
 "use client";
+import { terminateWorker } from "../lib/terminate-worker";
 import { countLabel, pointsLabel, unitLabel } from "../lib/score-labels";
 import { useUsageTracking } from "../lib/use-usage-tracking";
 import { GymStrategyProgress } from "./GymStrategyFeedback";
@@ -449,7 +450,7 @@ export function GymLab({
       return;
     }
     stop();
-    validityWorker.current?.terminate();
+    terminateWorker(validityWorker.current);
     validityWorker.current = null;
     if (timer.current) clearTimeout(timer.current);
     history.current = [];
@@ -486,7 +487,7 @@ export function GymLab({
     }
   }
   const disposeWorker = useCallback(() => {
-    worker.current?.terminate();
+    terminateWorker(worker.current);
     worker.current = null;
     if (timeout.current) clearTimeout(timeout.current);
     timeout.current = null;
@@ -499,7 +500,7 @@ export function GymLab({
   useEffect(
     () => () => {
       disposeWorker();
-      validityWorker.current?.terminate();
+      terminateWorker(validityWorker.current);
       validityWorker.current = null;
       if (timer.current) clearTimeout(timer.current);
     },
@@ -526,7 +527,7 @@ export function GymLab({
           cancelled = true;
           clearTimeout(deadline);
           detach?.();
-          instance.terminate();
+          terminateWorker(instance);
           validityWorker.current = null;
           setLive({ key, result: null });
         };
@@ -541,7 +542,7 @@ export function GymLab({
           )
             event.preventDefault();
           if (cancelled && validityWorker.current === instance) {
-            instance.terminate();
+            terminateWorker(instance);
             validityWorker.current = null;
           }
           unavailable();
@@ -575,7 +576,7 @@ export function GymLab({
         if (cancelled) return;
         clearTimeout(deadline);
         detach?.();
-        validityWorker.current?.terminate();
+        terminateWorker(validityWorker.current);
         validityWorker.current = null;
         setLive({ key, result: null });
       }

@@ -1,3 +1,4 @@
+import { terminateWorker } from "./terminate-worker";
 import type { CoachingPosition } from "../domain/turn-coaching";
 import type { CoachingAnswer } from "./coaching.worker";
 
@@ -22,7 +23,7 @@ export function analyseTurn(
       settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
-      worker.terminate();
+      terminateWorker(worker);
       if (answer) resolve(answer);
       else reject(new Error(message));
     };

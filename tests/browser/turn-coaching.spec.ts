@@ -221,12 +221,33 @@ test("changing seats and closing cancel private analysis without stale errors", 
   page,
 }) => {
   const f = await setup(page);
+  await page.evaluate(() => {
+    const terminate = Worker.prototype.terminate;
+    Worker.prototype.terminate = function () {
+      // Deliver the cancellation at shutdown. WebKit removes all listeners
+      // inside native terminate(), while Chromium can deliver this even later.
+      const event = new ErrorEvent("error", {
+        message:
+          "Uncaught NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script failed to load.",
+        cancelable: true,
+      });
+      this.dispatchEvent(event);
+      document.documentElement.dataset.handledCancellation = String(
+        event.defaultPrevented,
+      );
+      terminate.call(this);
+    };
+  });
   await page.getByLabel("Registered turn").selectOption(f.game.turns[0].id);
   await page.getByLabel(/^Full rack before/).fill("CATEIRS");
   await page
     .getByRole("button", { name: "Review this turn", exact: true })
     .click();
   await page.getByLabel("Your seat").selectOption("b");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-handled-cancellation",
+    "true",
+  );
   await expect(
     page.getByText(
       "Review becomes available after your first registered turn.",

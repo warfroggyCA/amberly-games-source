@@ -1,4 +1,5 @@
 "use client";
+import { terminateWorker } from "../lib/terminate-worker";
 import { countLabel, pointsLabel } from "../lib/score-labels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Puzzle } from "../domain/gym/model";
@@ -128,7 +129,7 @@ export function GymMoves({
       if (id !== serial.current) return;
       serial.current++;
       clearTimeout(timeout);
-      instance?.terminate();
+      terminateWorker(instance);
       worker.current = null;
       setJob({
         kind: "failed",
@@ -169,7 +170,7 @@ export function GymMoves({
     };
     return () => {
       invalidate();
-      worker.current?.terminate();
+      terminateWorker(worker.current);
       worker.current = null;
       clearTimeout(timeout);
     };
@@ -186,7 +187,7 @@ export function GymMoves({
   }
   function stopComparison() {
     ++serial.current;
-    worker.current?.terminate();
+    terminateWorker(worker.current);
     worker.current = null;
     setJob({ kind: "idle" });
   }
