@@ -38,6 +38,7 @@ export function SpectatorGame({
   viewerPlayerId,
   liveDraft,
   confirmation,
+  coaching,
   soundControl,
   toolsTarget,
   assisted = game.assisted ?? false,
@@ -48,6 +49,7 @@ export function SpectatorGame({
   viewerPlayerId?: string | null;
   liveDraft?: LiveDraft | null;
   confirmation?: ReactNode;
+  coaching?: ReactNode;
   soundControl?: ReactNode;
   toolsTarget?: HTMLElement | null;
   assisted?: boolean;
@@ -215,13 +217,29 @@ export function SpectatorGame({
       }
       aria-label={replayPlayback ? "Recorded game replay" : "Live game viewer"}
     >
-      {(game.wordBuddy || game.definition?.wordBuddy) && game.lexicon && (
-        <WordBuddy
-          key={game.id}
-          reference={game.lexicon}
-          verifiedWords={game.verifiedWords ?? []}
-        />
-      )}
+      <div className="viewer-tools">
+        {!replayPlayback && (
+          <div className="spectator-game-clock">
+            <TurnClock game={game} />
+          </div>
+        )}
+        {!replayPlayback && game.status !== "finalized" && (
+          <strong className="viewer-mode">
+            {game.wordBuddy || game.definition?.wordBuddy
+              ? "Word Buddy"
+              : "Classic"}
+            <span> · Viewing</span>
+          </strong>
+        )}
+        {coaching}
+        {(game.wordBuddy || game.definition?.wordBuddy) && game.lexicon && (
+          <WordBuddy
+            key={game.id}
+            reference={game.lexicon}
+            verifiedWords={game.verifiedWords ?? []}
+          />
+        )}
+      </div>
       <BingoBanner
         game={game}
         containerRef={stageRef}
@@ -268,11 +286,6 @@ export function SpectatorGame({
             : null
         }
       />
-      {!replayPlayback && (
-        <div className="spectator-game-clock">
-          <TurnClock game={game} />
-        </div>
-      )}
       <div className="spectator-stage">
         <div className="spectator-table">
           {game.players.map((player) => {
@@ -347,7 +360,10 @@ export function SpectatorGame({
                     </small>
                   )}
                   <small className="spectator-seat-turn" aria-hidden="true">
-                    {isCurrent ? "Playing now" : "\u00a0"}
+                    {isCurrent &&
+                      (player.id === viewerPlayerId
+                        ? "Your turn"
+                        : "Playing now")}
                   </small>
                 </button>
               </div>

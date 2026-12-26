@@ -52,7 +52,9 @@ function revealEntry(
   fitScreen: boolean,
   draft: Draft,
 ) {
-  const tile = workspace?.querySelector<HTMLElement>('[aria-selected="true"]');
+  const tile = workspace?.querySelector<HTMLElement>(
+    '.square[aria-selected="true"], .square[tabindex="0"]',
+  );
   const scroller = workspace?.querySelector<HTMLElement>(".board-scroll");
   if (!tile) return;
   if (!fitScreen || !scroller) {
@@ -267,7 +269,7 @@ export function BoardEditor({
     };
   }, [focused, fitScreen]);
   useEffect(() => {
-    if (!focused || blank || review) return;
+    if ((!focused && !zoom) || blank || review) return;
     const frame = requestAnimationFrame(() =>
       revealEntry(workspace.current, fitScreen, current.current),
     );
@@ -525,7 +527,7 @@ export function BoardEditor({
     input.current?.blur();
     setHasStart(false);
     setManualDirection(false);
-    saveDirectionPreference(game.id, "auto");
+    if (!privateTesting) saveDirectionPreference(game.id, "auto");
     setBlank(false);
     setEntryOptions(false);
     change({
@@ -651,6 +653,54 @@ export function BoardEditor({
     } finally {
       recordingRef.current = false;
       setRecording(false);
+    }
+  }
+  function handleBoardKey(
+    event: React.KeyboardEvent<HTMLElement>,
+    cell = false,
+  ) {
+    if (
+      disabled ||
+      event.metaKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.nativeEvent.isComposing ||
+      composing.current
+    )
+      return;
+    // Enter still activates the square. Once typing starts, the input handles IME.
+    if (cell && event.key === "Enter") return;
+    if (cell && /^[A-Za-z]$/.test(event.key)) {
+      event.preventDefault();
+      enterFocus();
+      insert(event.key);
+      return;
+    }
+    if (event.key === "Escape" && fitScreen) {
+      event.preventDefault();
+      exitFocus();
+    } else if (event.key === " ") {
+      event.preventDefault();
+      setBlank(true);
+    } else if (event.key === "Backspace") {
+      event.preventDefault();
+      backspace();
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      deleteSelected();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      finishEntry();
+    } else if (
+      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
+    ) {
+      event.preventDefault();
+      const d = current.current;
+      const step = boardArrowStep(event.key, perspective);
+      selectSquare(
+        Math.max(0, Math.min(14, d.row + step.row)),
+        Math.max(0, Math.min(14, d.col + step.col)),
+      );
     }
   }
   const tools = game.status !== "finalized" && (
@@ -818,6 +868,7 @@ export function BoardEditor({
             {game.players.map((p) => (
               <div
                 key={p.id}
+                role="group"
                 data-turn-player={p.id}
                 className={`board-seat board-seat-${displayedSeat(p.seat, perspective)} ${p.id === displayCurrentPlayerId && game.status === "active" ? "is-current" : ""}`}
                 aria-label={`${p.name}, ${displayedScores[p.id]} points${p.id === displayCurrentPlayerId && game.status === "active" ? ", current player" : ""}`}
@@ -866,7 +917,8 @@ export function BoardEditor({
                     </small>
                   )}
                   <small className="board-seat-rack">
-                    {game.expectedRackCounts[p.id]} tiles left
+                    {game.expectedRackCounts[p.id]} tiles
+                    <span className="rack-suffix"> left</span>
                   </small>
                   <small
                     className="board-seat-turn"
@@ -914,7 +966,16 @@ export function BoardEditor({
                             aria-description={wordFeedback?.label}
                             aria-invalid={exhausted || undefined}
                             aria-selected={selected}
-                            tabIndex={selected ? 0 : -1}
+                            tabIndex={
+                              selected ||
+                              (!disabled &&
+                                !hasStart &&
+                                r === draft.row &&
+                                c === draft.col)
+                                ? 0
+                                : -1
+                            }
+                            onKeyDown={(event) => handleBoardKey(event, true)}
                             data-testid={`cell-${LETTERS[c]}${r + 1}`}
                             data-turn-cell={`${r}:${c}`}
                             className={`square ${premium?.toLowerCase() ?? "plain"} ${shown ? "occupied" : ""} ${fresh ? "fresh" : ""} ${selected ? "selected" : ""} ${exhausted ? "tile-exhausted" : ""}`}
@@ -1034,41 +1095,7 @@ export function BoardEditor({
                       deleteSelected();
                     }
                   }}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || composing.current)
-                      return;
-                    if (event.key === "Escape" && fitScreen) {
-                      event.preventDefault();
-                      exitFocus();
-                    } else if (event.key === " ") {
-                      event.preventDefault();
-                      setBlank(true);
-                    } else if (event.key === "Backspace") {
-                      event.preventDefault();
-                      backspace();
-                    } else if (event.key === "Delete") {
-                      event.preventDefault();
-                      deleteSelected();
-                    } else if (event.key === "Enter") {
-                      event.preventDefault();
-                      finishEntry();
-                    } else if (
-                      [
-                        "ArrowLeft",
-                        "ArrowRight",
-                        "ArrowUp",
-                        "ArrowDown",
-                      ].includes(event.key)
-                    ) {
-                      event.preventDefault();
-                      const d = current.current;
-                      const step = boardArrowStep(event.key, perspective);
-                      selectSquare(
-                        Math.max(0, Math.min(14, d.row + step.row)),
-                        Math.max(0, Math.min(14, d.col + step.col)),
-                      );
-                    }
-                  }}
+                  onKeyDown={handleBoardKey}
                 />
               </div>
             </div>
@@ -1123,6 +1150,7 @@ export function BoardEditor({
         {fitScreen ? (
           <footer className="persistent-entry-bar">
             <span
+              role="group"
               className="entry-board-status"
               aria-label={
                 game.status === "paused"
@@ -1141,6 +1169,28 @@ export function BoardEditor({
                 </>
               )}
             </span>
+            <button
+              type="button"
+              className="tabletop-tool entry-zoom"
+              title={zoom ? "Fit board" : "Enlarge board"}
+              aria-label={zoom ? "Fit board" : "Enlarge board"}
+              onClick={() => setZoom((value) => !value)}
+            >
+              <svg
+                width="22"
+                height="22"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              >
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15.5 15.5 5.5 5.5M7 10h6" />
+                {!zoom && <path d="M10 7v6" />}
+              </svg>
+            </button>
             <button
               className="tabletop-tool entry-direction-toggle"
               disabled={disabled}
@@ -1355,15 +1405,6 @@ export function BoardEditor({
         <Modal title="Letter tools" onClose={() => setEntryOptions(false)}>
           {tools}
           <div className="dialog-actions">
-            <button
-              className="button light"
-              onClick={() => {
-                setZoom((value) => !value);
-                setEntryOptions(false);
-              }}
-            >
-              {zoom ? "Fit board" : "Enlarge board"}
-            </button>
             {!privateTesting && (
               <button
                 className="button light"

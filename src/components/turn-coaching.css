@@ -62,6 +62,9 @@
   outline: 2px solid var(--theme-focus, #356a4a);
   outline-offset: -2px;
 }
+.coach-short {
+  display: none;
+}
 .coaching-launch {
   min-height: 44px;
 }

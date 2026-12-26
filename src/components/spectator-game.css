@@ -786,3 +786,222 @@ body:has(> .spectator-shell.history-result-shell) {
   min-height: 640px;
   height: max(640px, calc(100svh - 160px));
 }
+
+/* Viewers can tell they are watching, what rules apply and who acts next.
+   Keep private tools in one row, outside the shared board. */
+.viewer-tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  color: var(--theme-accent-ink, #174f3c);
+  & .spectator-game-clock {
+    align-self: center;
+  }
+  & .viewer-mode {
+    margin-right: auto;
+  }
+  & > .word-buddy {
+    padding: 0;
+  }
+  & .button {
+    min-height: 44px;
+  }
+}
+.viewer-tools:empty {
+  display: none;
+}
+body .spectator-game .spectator-seat {
+  & .spectator-seat-turn {
+    display: none;
+  }
+  &.is-current .spectator-seat-turn {
+    font-size: 12px;
+    line-height: 1.1;
+    display: block;
+    color: inherit;
+    text-transform: none;
+    font-weight: 750;
+  }
+  &.is-current .viewer-seat-label {
+    color: inherit;
+  }
+  & .board-seat-rack,
+  & .player-elapsed,
+  & .viewer-seat-label {
+    font-size: 12px;
+    line-height: 1.1;
+  }
+}
+@media (max-width: 960px) {
+  body .viewer-tools {
+    padding: 2px 4px;
+    border-radius: 8px;
+    gap: 4px;
+    background: var(--theme-surface, #f4ecdeee);
+    font-size: 13px;
+    & :is(.coach-full, .clock-context) {
+      display: none;
+    }
+    & .coach-short {
+      display: inline;
+    }
+    & .spectator-game-clock {
+      padding: 2px;
+    }
+    & .turn-clock {
+      font-size: 14px;
+    }
+    & .button {
+      font-size: 13px;
+      padding: 4px 7px;
+    }
+  }
+}
+@media (max-width: 420px) {
+  body .viewer-mode span {
+    display: block;
+  }
+  body .viewer-tools .button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 370px) {
+  body .app-shell.spectator-shell .site-header .brand-word > span:last-child {
+    display: none;
+  }
+  body .app-shell.spectator-shell .spectator-view-actions {
+    gap: 2px;
+  }
+}
+@media (min-height: 521px) {
+  body .spectator-table:has(.spectator-seat) {
+    --spectator-seat-height: 70px;
+    --spectator-seat-gap: 4px;
+    & :is(.spectator-seat-0, .spectator-seat-2) {
+      padding: 4px 8px;
+      & .spectator-seat-copy {
+        display: grid;
+        grid-template-columns: auto auto;
+        gap: 2px 7px;
+        justify-items: center;
+      }
+      & .spectator-seat-score {
+        font-size: 20px;
+      }
+    }
+  }
+}
+@media (max-width: 600px) and (min-height: 521px) {
+  body .spectator-table:has(.spectator-seat) {
+    --spectator-seat-height: 64px;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    & .spectator-board {
+      width: var(--spectator-board-size);
+    }
+    & .spectator-seat {
+      gap: 4px;
+      width: min(210px, 100%);
+      max-width: 100%;
+      padding: 3px;
+      & .spectator-seat-copy {
+        display: grid;
+        grid-template-columns: minmax(0, auto) minmax(0, auto);
+        gap: 2px 5px;
+        justify-items: center;
+      }
+      & .spectator-seat-score {
+        font-size: 19px;
+      }
+      & .spectator-seat-name {
+        font-size: 14px;
+      }
+      &
+        :is(
+          .board-seat-rack,
+          .player-elapsed,
+          .viewer-seat-label,
+          .spectator-seat-turn
+        ) {
+        font-size: 11px;
+        white-space: nowrap;
+      }
+    }
+  }
+}
+@media (min-width: 521px) and (max-height: 520px) {
+  body .app-shell.spectator-shell:not(.history-result-shell) {
+    & > header.site-header {
+      position: relative;
+      inset: auto;
+      width: 100%;
+      height: 52px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 8px;
+    }
+    &
+      > header.site-header
+      > :is(.spectator-header-actions, .spectator-header-tools) {
+      position: static;
+      max-width: none;
+    }
+    & > main {
+      padding: 0 8px 3px;
+    }
+    & .viewer-tools {
+      padding-block: 1px;
+    }
+    & .spectator-seat {
+      padding: 2px;
+      gap: 4px;
+      & .spectator-seat-copy {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, auto));
+        gap: 1px 4px;
+        justify-items: center;
+      }
+      & .spectator-seat-score {
+        font-size: 17px;
+      }
+      &
+        :is(
+          .board-seat-rack,
+          .player-elapsed,
+          .viewer-seat-label,
+          .spectator-seat-turn
+        ) {
+        font-size: 11px;
+        white-space: nowrap;
+      }
+    }
+    & .spectator-table {
+      grid-template-rows: 12% 10% 33% 10% 35%;
+    }
+    & .spectator-selection {
+      max-height: 34%;
+      overflow: auto;
+      width: calc((100% - min(100cqh, 100cqw - 240px)) / 2);
+    }
+  }
+}
+
+@media (max-width: 600px) {
+  body
+    .app-shell.spectator-shell
+    .spectator-game
+    .spectator-board
+    .board-frame {
+    border-width: 4px;
+  }
+  body .app-shell.spectator-shell .spectator-game .spectator-board .board-grid {
+    gap: 0;
+    & .square {
+      box-shadow: inset -1px -1px var(--board-brass);
+    }
+  }
+}

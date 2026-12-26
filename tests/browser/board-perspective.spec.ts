@@ -315,3 +315,113 @@ test("viewer refresh preserves game while the scorer keeps an unsaved entry", as
     await scorer.close();
   }
 });
+test("all tiles, seats and scoring tools stay reachable with both word tools after rotation", async ({
+  page,
+}) => {
+  const game = timedGame();
+  await fixture(page, true, "doug", {
+    ...game,
+    definition: { ...game.definition, wordBuddy: true, coaching: true },
+  });
+  await expect(
+    page.getByRole("button", { name: "Post-turn coaching" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Test words" })).toBeVisible();
+  for (const [width, height, minimum] of [
+    [320, 568, 12],
+    [375, 667, 18],
+    [390, 844, 23],
+    [568, 320, 10],
+    [667, 375, 13],
+    [844, 390, 17],
+    [820, 1180, 32],
+    [1280, 720, 30],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(
+        () =>
+          page.evaluate((minimum) => {
+            const cells = Array.from(
+              document.querySelectorAll<HTMLElement>(".board-grid .square"),
+            );
+            const covered = (el: HTMLElement) => {
+              const rect = el.getBoundingClientRect();
+              return !el.contains(
+                document.elementFromPoint(
+                  rect.left + rect.width / 2,
+                  rect.top + rect.height / 2,
+                ),
+              );
+            };
+            const controls = Array.from(
+              document.querySelectorAll<HTMLElement>(
+                ".site-header button, .turn-actions button, .word-buddy-controls button, .persistent-entry-bar button, .board-seat",
+              ),
+            ).filter((el) => el.getClientRects().length);
+            const bad = controls
+              .filter(covered)
+              .map((el) => el.getAttribute("aria-label") ?? el.className);
+            return {
+              cells: cells.length,
+              blocked: cells.filter(covered).length,
+              small: cells.filter(
+                (el) => el.getBoundingClientRect().width < minimum,
+              ).length,
+              bad,
+            };
+          }, minimum),
+        { message: `table at ${width} x ${height}` },
+      )
+      .toEqual({ cells: 225, blocked: 0, small: 0, bad: [] });
+    await expect(
+      page.getByText("Playing now", { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+  }
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page
+    .getByRole("button", { name: "Enlarge board", exact: true })
+    .click();
+  await expect(page.getByTestId("cell-H8")).toBeInViewport({ ratio: 0.95 });
+  await expect
+    .poll(async () => (await page.getByTestId("cell-H8").boundingBox())!.width)
+    .toBeGreaterThan(36);
+  await page.getByRole("button", { name: "Fit board", exact: true }).click();
+  await expect(page.getByTestId("cell-A1")).toBeInViewport({ ratio: 0.95 });
+  await expect(page.getByTestId("cell-O15")).toBeInViewport({ ratio: 0.95 });
+});
+test("the tile bag, private word check and viewing status are separate at every orientation", async ({
+  page,
+}) => {
+  const game = timedGame();
+  await fixture(page, false, "erin", {
+    ...game,
+    definition: { ...game.definition, wordBuddy: true, coaching: true },
+  });
+  const viewer = page.getByRole("region", { name: "Live game viewer" });
+  await expect(viewer.getByText("Your turn", { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-mode")).toContainText("Word Buddy");
+  const check = viewer.getByRole("button", {
+    name: "Word Buddy · Check a word",
+  });
+  for (const [width, height] of [
+    [320, 568],
+    [568, 320],
+    [844, 390],
+    [820, 1180],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await check.click({ trial: true, timeout: 3500 });
+    await expect(
+      viewer.locator(".is-current .spectator-seat-turn"),
+    ).toBeInViewport({ ratio: 0.95 });
+  }
+  await check.click();
+  await expect(
+    page.getByRole("dialog", { name: "Private word check" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Record turn" })).toHaveCount(
+    0,
+  );
+});

@@ -81,6 +81,7 @@ import "./amberly.css";
 import { PlayTiles } from "./PlayTiles";
 import Link from "next/link";
 import "./game-screen.css";
+import "./compact-table.css";
 import { GameScorePanel } from "./GameScorePanel";
 import { useGameSounds } from "./useGameSounds";
 import { TurnCoaching } from "./TurnCoaching";
@@ -735,95 +736,110 @@ export function ScorerApp({
     unlockSounds();
     void execute({ type: "start-clock" });
   }
-  const turnActions = game && !buddyHeld && game.status !== "finalized" && (
+  const turnActions = game && game.status !== "finalized" && (
     <div className="turn-actions">
-      <TurnClock
-        game={game}
-        disabled={busy || running || readOnly}
-        onStart={freshGame || readOnly ? undefined : startClock}
-      />
-      <>
-        <button
-          className="tabletop-tool"
-          aria-label="Skip turn"
-          title="Skip turn"
-          disabled={
-            busy ||
-            running ||
-            hasDraft ||
-            !!game.pendingEnd ||
-            !!game.assistance ||
-            !live
-          }
-          onClick={() => openTurnAction("pass")}
-        >
-          <TabletopIcon name="pass" />
-          <span>Skip turn</span>
-        </button>
-        <button
-          className="tabletop-tool"
-          aria-label="Exchange tiles"
-          title="Exchange tiles"
-          disabled={
-            busy ||
-            running ||
-            hasDraft ||
-            !!game.pendingEnd ||
-            !!game.assistance ||
-            !live
-          }
-          onClick={() => openTurnAction("exchange")}
-        >
-          <TabletopIcon name="exchange" />
-        </button>
-        <button
-          className="tabletop-tool"
-          aria-label={game.status === "paused" ? "Resume game" : "Pause game"}
-          title={game.status === "paused" ? "Resume game" : "Pause game"}
-          disabled={busy || running || readOnly}
-          onClick={() =>
-            void execute({
-              type: game.status === "paused" ? "resume" : "pause",
-            })
-          }
-        >
-          <TabletopIcon name={game.status === "paused" ? "play" : "pause"} />
-          <span>{game.status === "paused" ? "Resume" : "Pause"}</span>
-        </button>
-        {!fitGame && (
+      {!buddyHeld && (
+        <>
+          <TurnClock
+            game={game}
+            disabled={busy || running || readOnly}
+            onStart={freshGame || readOnly ? undefined : startClock}
+          />
           <button
             className="tabletop-tool"
-            aria-label="Undo last turn"
-            title="Undo last turn"
+            aria-label="Skip turn"
+            title="Skip turn"
             disabled={
               busy ||
               running ||
-              readOnly ||
               hasDraft ||
-              !game.turns.length ||
-              !!game.assistance
+              !!game.pendingEnd ||
+              !!game.assistance ||
+              !live
             }
-            onClick={() => openTurnAction("undo")}
+            onClick={() => openTurnAction("pass")}
           >
-            <TabletopIcon name="undo" />
+            <TabletopIcon name="pass" />
+            <span>Skip turn</span>
           </button>
-        )}
-      </>
-      <span className="save-state" role="status">
-        {state.error
-          ? state.unresolved
-            ? "Save awaiting confirmation"
-            : "Review the message above"
-          : state.pending
-            ? shared
-              ? "Saving to family history…"
-              : "Saving on this device…"
-            : shared
-              ? game.status === "paused"
-                ? "Game paused · saved"
-                : "Shared history saved · live entry is provisional"
-              : "Saved on this device"}
-      </span>
+          <button
+            className="tabletop-tool"
+            aria-label="Exchange tiles"
+            title="Exchange tiles"
+            disabled={
+              busy ||
+              running ||
+              hasDraft ||
+              !!game.pendingEnd ||
+              !!game.assistance ||
+              !live
+            }
+            onClick={() => openTurnAction("exchange")}
+          >
+            <TabletopIcon name="exchange" />
+            <span>Exchange</span>
+          </button>
+          <button
+            className="tabletop-tool"
+            aria-label={game.status === "paused" ? "Resume game" : "Pause game"}
+            title={game.status === "paused" ? "Resume game" : "Pause game"}
+            disabled={busy || running || readOnly}
+            onClick={() =>
+              void execute({
+                type: game.status === "paused" ? "resume" : "pause",
+              })
+            }
+          >
+            <TabletopIcon name={game.status === "paused" ? "play" : "pause"} />
+            <span>{game.status === "paused" ? "Resume" : "Pause"}</span>
+          </button>
+          {!fitGame && (
+            <button
+              className="tabletop-tool"
+              aria-label="Undo last turn"
+              title="Undo last turn"
+              disabled={
+                busy ||
+                running ||
+                readOnly ||
+                hasDraft ||
+                !game.turns.length ||
+                !!game.assistance
+              }
+              onClick={() => openTurnAction("undo")}
+            >
+              <TabletopIcon name="undo" />
+            </button>
+          )}
+        </>
+      )}
+      {fitGame && <TurnCoaching game={game} />}
+      {!buddyHeld && (
+        <div className="table-status">
+          {fitGame && (
+            <strong>
+              {game.definition.wordBuddy ? "Word Buddy" : "Classic"}
+            </strong>
+          )}
+          <span className="save-state" role="status">
+            {state.error
+              ? state.unresolved
+                ? "Save awaiting confirmation"
+                : "Review the message above"
+              : state.pending
+                ? shared
+                  ? "Saving to family history…"
+                  : "Saving on this device…"
+                : shared
+                  ? game.status === "paused"
+                    ? "Game paused · saved"
+                    : livePreview.connectionFailed
+                      ? "Saved · reconnecting viewers"
+                      : "Saved · live draft"
+                  : "Saved on this device"}
+          </span>
+        </div>
+      )}
     </div>
   );
   const gameActions = game && (
@@ -1076,6 +1092,8 @@ export function ScorerApp({
         onExport={store.exportWorkspace}
       />
     );
+  const compactReturn =
+    !!returnView && view === "Play" && game && game.status !== "finalized";
   const returnNavigation = view === "Play" &&
     game &&
     (returnView || game.status === "finalized") && (
@@ -1089,12 +1107,14 @@ export function ScorerApp({
             else setView("History");
           }}
         >
-          ←{" "}
-          {returnView === "Records"
-            ? "Back to records"
-            : returnView === "Home"
-              ? "Back to leaderboard"
-              : "Back to history"}
+          <span aria-hidden="true">←</span>{" "}
+          <span className="return-label">
+            {returnView === "Records"
+              ? "Back to records"
+              : returnView === "Home"
+                ? "Back to leaderboard"
+                : "Back to history"}
+          </span>
         </button>
         {game.status === "finalized" && (
           <button
@@ -1109,7 +1129,7 @@ export function ScorerApp({
             Replay
           </button>
         )}
-        {returnView && returnView !== "History" && (
+        {!compactReturn && returnView && returnView !== "History" && (
           <button
             className="text-button"
             onClick={() => {
@@ -1250,6 +1270,7 @@ export function ScorerApp({
           menuOpen={modal === "game-menu"}
           menuLabel="Open game menu"
         >
+          {compactReturn && returnNavigation}
           <div className="spectator-header-actions">
             {shareControl}
             <div className="spectator-header-tools" ref={setViewerTools} />
@@ -1261,11 +1282,11 @@ export function ScorerApp({
               {error ?? state.error}
             </p>
           )}
-          {returnNavigation}
+          {!compactReturn && returnNavigation}
           {playAgain}
           {draftRecovery}
-          <TurnCoaching game={game} />
           <SpectatorGame
+            coaching={<TurnCoaching game={game} />}
             soundControl={soundControl}
             game={game}
             viewerPlayerId={state.shared?.member.playerId}
@@ -1295,6 +1316,7 @@ export function ScorerApp({
         menuOpen={modal === "game-menu"}
         menuLabel="Open game menu"
       >
+        {fitGame && compactReturn && returnNavigation}
         {fitGame && gameActions}
         {!fitGame && (
           <span className="local-label">
@@ -1311,7 +1333,7 @@ export function ScorerApp({
         />
       )}
       <main>
-        {returnNavigation}
+        {!(fitGame && compactReturn) && returnNavigation}
         {notice && (
           <p className="inline-message" role="status">
             {notice}
@@ -1624,7 +1646,9 @@ export function ScorerApp({
             )}
             {playAgain}
             {draftRecovery}
-            {view === "Play" && game && <TurnCoaching game={game} />}
+            {view === "Play" && game && !fitGame && (
+              <TurnCoaching game={game} />
+            )}
             {view === "Play" &&
               (!game ? (
                 <div className="empty-state">

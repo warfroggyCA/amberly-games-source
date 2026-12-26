@@ -125,7 +125,9 @@ export function TurnClock({
       aria-label="Current turn elapsed time"
     >
       {formatDuration(timing.currentMs)}
-      {game.status === "paused" ? " · Paused" : " · this turn"}
+      <span className="clock-context">
+        {game.status === "paused" ? " · Paused" : " · this turn"}
+      </span>
     </span>
   ) : onStart ? (
     <button

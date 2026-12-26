@@ -503,3 +503,27 @@ test("a second tap on Skip cannot spend either player's turn and the last pass s
     page.getByRole("dialog", { name: "Check the table" }),
   ).toBeVisible();
 });
+test("a keyboard can start, move and resume after clearing without a pointer", async ({
+  page,
+}) => {
+  await startGame(page);
+  const start = page.getByTestId("cell-H8");
+  await expect(start).toHaveAttribute("tabindex", "0");
+  await start.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("cell-I8")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("CAT");
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  const clear = page.getByRole("button", { name: "Clear entered tiles" });
+  await clear.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('.square[tabindex="0"]')).toHaveCount(1);
+  await start.focus();
+  await page.keyboard.type("DOG");
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  await expect(start).toHaveAccessibleName(/^H8 D/);
+});

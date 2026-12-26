@@ -272,15 +272,13 @@ export function WatchGame() {
           </p>
         )}
         {game ? (
-          <>
-            {game.coaching && <TurnCoaching game={game} />}
-            <SpectatorGame
-              soundControl={soundControl}
-              game={game}
-              liveDraft={currentLiveDraft(draft, game)}
-              toolsTarget={toolsTarget}
-            />
-          </>
+          <SpectatorGame
+            coaching={game.coaching && <TurnCoaching game={game} />}
+            soundControl={soundControl}
+            game={game}
+            liveDraft={currentLiveDraft(draft, game)}
+            toolsTarget={toolsTarget}
+          />
         ) : (
           !error && <p role="status">Opening the live scoreboard…</p>
         )}

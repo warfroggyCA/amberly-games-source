@@ -333,7 +333,7 @@ body:has(> .game-screen) > .error-banner {
 }
 
 /* On a short landscape screen, seat pairs flank the board so it keeps its height. */
-@media (min-width: 601px) and (max-height: 500px) {
+@media (min-width: 521px) and (max-height: 520px) {
   .game-screen .board-workspace:not(.entry-focused) .board-table {
     --seat-width: 124px;
     --fitted-board: min(

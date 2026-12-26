@@ -44,7 +44,9 @@ export function WordBuddyScorer({
       onHold(testing ? occupied : true);
     } catch {
       setError(
-        "Private testing cannot start or resume safely because browser recovery storage is unavailable.",
+        sharedGame
+          ? "Private testing cannot start or resume safely because browser recovery storage is unavailable."
+          : "This browser can’t remember the switch. Check storage access and try again.",
       );
       return;
     }
@@ -82,7 +84,9 @@ export function WordBuddyScorer({
         } catch {
           setParked(true);
           setError(
-            "Your play is saved as a scoring draft, but sharing is still paused because browser recovery storage is unavailable. Retry Resume live draft. Nothing was recorded.",
+            sharedGame
+              ? "Your play is saved as a scoring draft, but sharing is still paused because browser recovery storage is unavailable. Retry Resume live draft. Nothing was recorded."
+              : "Your draft is saved on this device. Check browser storage and try Return to scoring again.",
           );
         }
       } else {
@@ -95,7 +99,9 @@ export function WordBuddyScorer({
       setConfirm(false);
       if (mounted.current)
         setError(
-          "The draft could not be saved. Sharing remains paused; review the current game before retrying.",
+          sharedGame
+            ? "The draft could not be saved. Sharing remains paused. Review the current game before retrying."
+            : "The scoring draft couldn’t be saved. Check your browser storage and try again.",
         );
     } finally {
       working.current = false;
@@ -109,7 +115,9 @@ export function WordBuddyScorer({
       setError("");
     } catch {
       setError(
-        "Sharing is still paused because browser recovery storage is unavailable. Retry Resume live draft.",
+        sharedGame
+          ? "Sharing is still paused because browser recovery storage is unavailable. Retry Resume live draft."
+          : "Check your browser storage and try Return to scoring again.",
       );
     }
   }
@@ -120,7 +128,7 @@ export function WordBuddyScorer({
     !props.game.assistance;
   return (
     <>
-      <div className="word-buddy-controls">
+      <div className="word-buddy-controls" data-parked={parked || undefined}>
         {complete ? (
           <span className="word-buddy-mode">Word Buddy</span>
         ) : wordBuddyAvailable ? (
@@ -142,7 +150,7 @@ export function WordBuddyScorer({
         )}
         {active && !testing && !parked && (
           <span
-            className="word-buddy-mode"
+            className="word-buddy-mode live-mode"
             title={
               sharedGame
                 ? "Live scoring — entries are shared"
@@ -165,21 +173,33 @@ export function WordBuddyScorer({
         {testing && confirm && (
           <Modal
             title="Use this play?"
+            dismissible={!recording}
             onClose={() => {
               if (!recording) setConfirm(false);
             }}
           >
-            <div role="group" aria-label="Share test play">
+            <div
+              role="group"
+              aria-label={
+                sharedGame ? "Share test play" : "Use test play on this device"
+              }
+            >
               <p>
-                Everyone will see these tiles as the scorer’s live draft for the
-                current turn. Review and Record are still required.
+                {sharedGame
+                  ? "Everyone will see these tiles as the scorer’s live draft for the current turn."
+                  : "These tiles will move to your scoring draft on this device."}{" "}
+                Review and Record are still required.
               </p>
               <button
                 className="button primary"
                 disabled={props.locked || recording || occupied}
                 onClick={() => void promote()}
               >
-                Share as live draft
+                {recording
+                  ? "Saving draft…"
+                  : sharedGame
+                    ? "Share as live draft"
+                    : "Use as scoring draft"}
               </button>
               <button
                 className="button light"
@@ -195,21 +215,31 @@ export function WordBuddyScorer({
         {parked && (
           <>
             <p>
-              Your previous scoring draft is saved. Resuming makes it visible to
-              everyone.
+              {occupied
+                ? sharedGame
+                  ? "Your previous scoring draft is saved. Resuming makes it visible to everyone."
+                  : "Your scoring draft is saved on this device."
+                : sharedGame
+                  ? "Private testing ended. Resume to share new scoring entries with viewers."
+                  : "Private testing ended. Return to scoring on this device."}
             </p>
             <button
               className="button primary"
               disabled={props.locked || recording}
               onClick={resume}
             >
-              Resume live draft
+              {sharedGame ? "Resume live draft" : "Return to scoring"}
             </button>
           </>
         )}
         {wordBuddyAvailable && !complete && (
-          <button className="button light" onClick={() => setHelp(true)}>
-            About
+          <button
+            className="button light buddy-help"
+            aria-label="About Word Buddy"
+            onClick={() => setHelp(true)}
+          >
+            <span className="buddy-help-full">About</span>
+            <span className="buddy-help-short">?</span>
           </button>
         )}
         {help && (
@@ -223,12 +253,12 @@ export function WordBuddyScorer({
               Test words uses green tiles, only on this device, for the current
               player’s turn. Returning to Score game clears test placements and
               restores available tiles. Your previous scoring draft is
-              preserved; record or clear it before using a test play.
+              preserved. Record or clear it before using a test play.
             </p>
             <p>
-              Earlier live letters may remain visible briefly while clearing.
-              Letters already seen cannot be made unseen. Use this play asks
-              before sharing and never records a turn automatically.
+              {sharedGame
+                ? "Earlier live letters may remain visible briefly while clearing. Use this play asks before sharing and never records a turn automatically."
+                : "Your tests and scoring draft stay on this device. Use this play asks before copying tiles to your draft."}
             </p>
           </Modal>
         )}

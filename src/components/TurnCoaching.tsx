@@ -193,12 +193,14 @@ function PrivateCoaching({
     <>
       <button
         className="button light coaching-launch"
+        aria-label="Post-turn coaching"
         onClick={() => {
           onOpen?.();
           setOpen(true);
         }}
       >
-        Post-turn coaching
+        <span className="coach-full">Post-turn coaching</span>
+        <span className="coach-short">Coach</span>
       </button>
       {open && (
         <Modal
