@@ -1964,8 +1964,10 @@ suite("isolated real PostgreSQL shared family repository", () => {
       gameId: game.id,
       expectedRevision: 0,
       reason: "Duplicate game",
+      generation: 1,
     };
     await code(f.mutate(op, f.guest), "FORBIDDEN");
+    await code(f.mutate({ ...op, generation: 2 }), "SCORER_CONFLICT");
     await code(f.mutate({ ...op, expectedRevision: 1 }), "REVISION_CONFLICT");
     await code(f.mutate({ ...op, reason: " " }), "INVALID_REQUEST");
     await owner`update scrabble.game_heads set scorer_user_id=${f.guest.userId}::uuid where family_id=${f.familyId}::uuid and game_id=${game.id}`;

@@ -1003,7 +1003,11 @@ describe("shared history refresh", () => {
         gameAccess: remote.gameAccess["game-1"],
       }),
     );
-    await store.takeOver("game-1", "Taking over as the scorer");
+    await expect(store.takeOver("game-1", "Old handoff", 6)).rejects.toThrow(
+      /Scoring changed/,
+    );
+    expect(sent()).toEqual([]);
+    await store.takeOver("game-1", "Taking over as the scorer", 7);
     expect(sent()[0].operation).toEqual({
       type: "take-over-scoring",
       gameId: "game-1",

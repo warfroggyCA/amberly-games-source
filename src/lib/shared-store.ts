@@ -737,7 +737,11 @@ const initial: ScorerSnapshot = freeze({
 export type SharedScorerStore = ScorerStore & {
   openGame: (gameId: string) => Promise<void>;
   administer: (operation: SharedOperation) => Promise<void>;
-  takeOver: (gameId: string, reason: string) => Promise<void>;
+  takeOver: (
+    gameId: string,
+    reason: string,
+    reviewedGeneration: number,
+  ) => Promise<void>;
   close: () => void;
   exportWorkspace: () => void;
 };
@@ -1707,17 +1711,23 @@ export function createSharedStore(userId: string): SharedScorerStore {
         )
           install(await sharedRequest("/api/family"), true, true);
       }),
-    takeOver: (gameId, reason) => {
+    takeOver: (gameId, reason, reviewedGeneration) => {
       const access = snapshot.shared?.gameAccess[gameId];
       if (!access)
         return Promise.reject(
           new Error("Refresh this game before taking over scoring."),
         );
+      if (access.generation !== reviewedGeneration)
+        return Promise.reject(
+          new Error(
+            "Scoring changed while you were deciding. Review the current scorer and try again.",
+          ),
+        );
       return store.administer({
         type: "take-over-scoring",
         gameId,
         deviceId,
-        expectedGeneration: access.generation,
+        expectedGeneration: reviewedGeneration,
         reason,
       });
     },

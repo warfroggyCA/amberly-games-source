@@ -78,6 +78,8 @@ export type CrokinoleOperation =
   | {
       type: "delete-practice" | "remove-game";
       gameId: string;
+      /** Older retained removals predate the scorer-generation guard. */
+      generation?: number;
       expectedRevision: number;
       reason: string;
     }

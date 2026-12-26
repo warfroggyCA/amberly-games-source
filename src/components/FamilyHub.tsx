@@ -45,6 +45,32 @@ import { PlayTiles } from "./PlayTiles";
 import { SwipeToDelete } from "./SwipeToDelete";
 import "./family-hub.css";
 
+type WithoutReason<T> = T extends { reason: string }
+  ? Omit<T, "reason">
+  : never;
+type AdminReview = {
+  title: string;
+  message: string;
+  operation: WithoutReason<CrokinoleOperation>;
+  goHome?: boolean;
+};
+function actionLabel(operation: AdminReview["operation"], active: boolean) {
+  switch (operation.type) {
+    case "delete-practice":
+      return "Delete private test";
+    case "remove-game":
+      return active ? "End and remove game" : "Remove game";
+    case "report-concern":
+      return "Report concern";
+    case "take-over":
+      return "Become scorer";
+    case "resolve-concern":
+      return operation.outcome === "upheld"
+        ? "Uphold concern"
+        : "Dismiss concern";
+  }
+}
+
 export function FamilyHub({
   gymEnabled = false,
   sharedStore,
@@ -98,12 +124,9 @@ export function FamilyHub({
   const [recoverConfirm, setRecoverConfirm] = useState(false);
   const [showDefaults, setShowDefaults] = useState(false);
   const [equipment, setEquipment] = useState<"tiles" | "colours" | null>(null);
-  const [action, setAction] = useState<{
-    title: string;
-    message: string;
-    operation: (reason: string) => CrokinoleOperation;
-    after?: () => void;
-  } | null>(null);
+  const [action, setAction] = useState<
+    (AdminReview & { route: string; generation: number | undefined }) | null
+  >(null);
   const [reason, setReason] = useState("");
   const [working, setWorking] = useState(false);
   const actionLock = useRef(false);
@@ -200,14 +223,39 @@ export function FamilyHub({
       );
     }
   }
+  const target =
+    action &&
+    visibleGames.find((g) => g.definition.id === action.operation.gameId);
+  const currentAccess = action && state.access[action.operation.gameId];
+  const resolving =
+    action?.operation.type === "resolve-concern" ? action.operation : null;
+  const actionChanged =
+    action &&
+    (action.route !== pathname ||
+      !currentAccess ||
+      !target ||
+      target.revision !== action.operation.expectedRevision ||
+      currentAccess.generation !== action.generation ||
+      !state.creationEnabled ||
+      (resolving &&
+        !currentAccess.concerns.some(
+          (c) => c.id === resolving.concernId && !c.resolution,
+        )));
   async function doAction() {
-    if (!action || actionLock.current) return;
+    if (
+      !action ||
+      actionChanged ||
+      locked ||
+      !reason.trim() ||
+      actionLock.current
+    )
+      return;
     actionLock.current = true;
     setWorking(true);
     setError("");
     try {
-      await store.mutate(action.operation(reason.trim()));
-      action.after?.();
+      await store.mutate({ ...action.operation, reason: reason.trim() });
+      if (action.goHome) router.push("/family");
       setAction(null);
     } catch (e) {
       setError(
@@ -218,9 +266,14 @@ export function FamilyHub({
       setWorking(false);
     }
   }
-  function prompt(value: NonNullable<typeof action>) {
+  function prompt(value: AdminReview) {
     setReason("");
-    setAction(value);
+    setError("");
+    setAction({
+      ...value,
+      route: pathname,
+      generation: state.access[value.operation.gameId]?.generation,
+    });
   }
   async function openSummary(summary: GameSummary) {
     if (summary.gameType === "crokinole")
@@ -731,13 +784,12 @@ export function FamilyHub({
                             title: "Become this game’s scorer?",
                             message:
                               "Your account can score from any device. The previous scorer becomes a viewer; their unsent entry is not submitted.",
-                            operation: (reason) => ({
+                            operation: {
                               type: "take-over",
                               gameId: game.definition.id,
                               expectedRevision: game.revision,
                               generation: access.generation,
-                              reason,
-                            }),
+                            },
                           })
                         }
                       >
@@ -752,12 +804,11 @@ export function FamilyHub({
                         title: "Report a concern",
                         message:
                           "A family administrator can review this match. The recorded scores remain unchanged.",
-                        operation: (reason) => ({
+                        operation: {
                           type: "report-concern",
                           gameId: game.definition.id,
                           expectedRevision: game.revision,
-                          reason,
-                        }),
+                        },
                       })
                     }
                   >
@@ -782,14 +833,13 @@ export function FamilyHub({
                               prompt({
                                 title: `${outcome === "upheld" ? "Uphold" : "Dismiss"} this concern?`,
                                 message: c.reason,
-                                operation: (reason) => ({
+                                operation: {
                                   type: "resolve-concern",
                                   gameId: game.definition.id,
                                   expectedRevision: game.revision,
                                   concernId: c.id,
                                   outcome,
-                                  reason,
-                                }),
+                                },
                               })
                             }
                           >
@@ -812,16 +862,16 @@ export function FamilyHub({
                                   : "Remove game?",
                             message:
                               "This stops further scoring and removes the game from Home, History and player records. Saved scores and the removal reason are retained in the internal audit archive. Unsent entries are not included.",
-                            operation: (reason) => ({
+                            operation: {
                               type:
                                 game.definition.mode === "practice"
                                   ? "delete-practice"
                                   : "remove-game",
                               gameId: game.definition.id,
                               expectedRevision: game.revision,
-                              reason,
-                            }),
-                            after: () => router.push("/family"),
+                              generation: access.generation,
+                            },
+                            goHome: true,
                           })
                         }
                       >
@@ -1161,12 +1211,13 @@ export function FamilyHub({
                           title: "Delete this private test?",
                           message:
                             "This test will disappear from game lists. Its internal audit stays retained.",
-                          operation: (reason) => ({
+                          operation: {
                             type: "delete-practice",
                             gameId: g.definition.id,
                             expectedRevision: g.revision,
-                            reason,
-                          }),
+                            generation:
+                              state.access[g.definition.id]?.generation,
+                          },
                         })
                       }
                     >
@@ -1267,7 +1318,14 @@ export function FamilyHub({
             if (!working && !state.busy) setAction(null);
           }}
         >
-          <p>{action.message}</p>
+          {actionChanged && !working ? (
+            <p role="alert" className="crokinole-error">
+              The match or scorer changed. Review the latest match before trying
+              again.
+            </p>
+          ) : (
+            <p>{action.message}</p>
+          )}
           <label className="crokinole-field">
             Reason
             <textarea
@@ -1284,17 +1342,24 @@ export function FamilyHub({
           <div className="crokinole-actions">
             <button
               className="button light"
-              disabled={locked}
+              disabled={working || state.busy}
               onClick={() => setAction(null)}
             >
               Cancel
             </button>
             <button
-              className="button primary"
-              disabled={locked || !state.creationEnabled || !reason.trim()}
+              className={
+                action.operation.type === "remove-game" ||
+                action.operation.type === "delete-practice"
+                  ? "button danger-outline"
+                  : "button primary"
+              }
+              disabled={locked || !!actionChanged || !reason.trim()}
               onClick={() => void doAction()}
             >
-              Confirm
+              {working
+                ? "Saving…"
+                : actionLabel(action.operation, target?.status === "active")}
             </button>
           </div>
         </Modal>

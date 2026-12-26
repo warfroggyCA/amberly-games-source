@@ -404,8 +404,8 @@ export function createCrokinoleRepository(
         "editingRoundId",
       ],
       "take-over": ["gameId", "expectedRevision", "generation", "reason"],
-      "delete-practice": ["gameId", "expectedRevision", "reason"],
-      "remove-game": ["gameId", "expectedRevision", "reason"],
+      "delete-practice": ["gameId", "expectedRevision", "generation", "reason"],
+      "remove-game": ["gameId", "expectedRevision", "generation", "reason"],
       "report-concern": ["gameId", "expectedRevision", "reason"],
       "resolve-concern": [
         "gameId",
@@ -927,6 +927,15 @@ export function createCrokinoleRepository(
                   (op.type === "delete-practice" && row.mode !== "practice")
                 )
                   fail("FORBIDDEN", "Only superadmins can remove games.", 403);
+                if (
+                  op.generation !== undefined &&
+                  op.generation !== row.generation
+                )
+                  fail(
+                    "SCORER_CONFLICT",
+                    "The scorer changed. Review this match again before removing it.",
+                    409,
+                  );
                 reason(op.reason);
                 await tx`update scrabble.crokinole_games set removed=true,updated_at=now() where family_id=${familyId}::uuid and game_id=${op.gameId}`;
                 response = { removedGameId: op.gameId };

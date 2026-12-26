@@ -1147,7 +1147,11 @@ export function crokinoleDatabaseCases(
         gameId: f.definition.id,
         expectedRevision: 0,
         reason: "Abandoned duplicate",
+        generation: 1,
       };
+      await expect(f.mutate({ ...op, generation: 2 })).rejects.toMatchObject({
+        code: "SCORER_CONFLICT",
+      });
       await expect(f.mutate(op, f.member)).rejects.toMatchObject({
         code: "FORBIDDEN",
       });

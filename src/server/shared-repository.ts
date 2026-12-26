@@ -202,8 +202,18 @@ function validateMutation(input: SharedMutation) {
     reject("PAYLOAD_TOO_LARGE", "The action is too large.", 413);
   const op = input.operation as unknown as Record<string, unknown>;
   const fields: Record<string, string[]> = {
-    "delete-practice-game": ["gameId", "expectedRevision", "reason"],
-    "remove-game": ["gameId", "expectedRevision", "reason"],
+    "delete-practice-game": [
+      "gameId",
+      "expectedRevision",
+      "reason",
+      ...(Object.hasOwn(op, "generation") ? ["generation"] : []),
+    ],
+    "remove-game": [
+      "gameId",
+      "expectedRevision",
+      "reason",
+      ...(Object.hasOwn(op, "generation") ? ["generation"] : []),
+    ],
     "save-equipment": ["equipment", "expectedRevision"],
     "archive-player": ["id", "expectedRevision", "archived"],
     "delete-player": ["id", "expectedRevision"],
@@ -906,6 +916,15 @@ export function createSharedRepository(
     if (op.type === "delete-practice-game" || op.type === "remove-game") {
       requireAdmin(who);
       const { row, game } = await checkedGame(tx, familyId, op.gameId);
+      if (
+        op.generation !== undefined &&
+        op.generation !== row.scorer_generation
+      )
+        reject(
+          "SCORER_CONFLICT",
+          "The scorer changed. Review this game again before removing it.",
+          409,
+        );
       if (op.type === "delete-practice-game" && row.mode !== "practice")
         reject(
           "PROTECTED_GAME",

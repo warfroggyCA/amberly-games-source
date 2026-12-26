@@ -482,7 +482,9 @@ function GameStatus({
   working: boolean;
 }) {
   const state = store.getSnapshot().shared!;
-  const [moving, setMoving] = useState(false);
+  const [reviewedGeneration, setReviewedGeneration] = useState<number | null>(
+    null,
+  );
   const [reason, setReason] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState<string | null>(null);
@@ -490,6 +492,13 @@ function GameStatus({
   const access = state.gameAccess[game.id];
   if (!access) return null;
 
+  const changed =
+    reviewedGeneration !== null && reviewedGeneration !== access.generation;
+  function closeReview() {
+    setReviewedGeneration(null);
+    setReason("");
+    setTransferError(null);
+  }
   const canMove =
     game.status !== "finalized" &&
     access.scorerUserId !== state.member.userId &&
@@ -499,8 +508,11 @@ function GameStatus({
     <details className="family-transfer">
       <summary>Scoring ownership</summary>
       <div>
-        {!moving ? (
-          <button className="button light" onClick={() => setMoving(true)}>
+        {reviewedGeneration === null ? (
+          <button
+            className="button light"
+            onClick={() => setReviewedGeneration(access.generation)}
+          >
             Become the scorer…
           </button>
         ) : (
@@ -518,21 +530,35 @@ function GameStatus({
                 onChange={(e) => setReason(e.target.value)}
               />
             </label>
+            {changed && (
+              <p role="alert">
+                Scoring changed while you were deciding. Cancel and review the
+                current scorer before trying again.
+              </p>
+            )}
             <div className="dialog-actions">
-              <button className="button light" onClick={() => setMoving(false)}>
+              <button
+                className="button light"
+                disabled={transferBusy}
+                onClick={closeReview}
+              >
                 Cancel
               </button>
               <button
                 className="button primary"
-                disabled={working || transferBusy || !reason.trim()}
+                disabled={changed || working || transferBusy || !reason.trim()}
                 onClick={async () => {
-                  if (transferRef.current) return;
+                  if (transferRef.current || changed) return;
                   transferRef.current = true;
                   setTransferBusy(true);
                   setTransferError(null);
                   try {
-                    await store.takeOver(game.id, reason.trim());
-                    setMoving(false);
+                    await store.takeOver(
+                      game.id,
+                      reason.trim(),
+                      reviewedGeneration,
+                    );
+                    closeReview();
                   } catch (error) {
                     setTransferError(
                       error instanceof Error
@@ -550,7 +576,7 @@ function GameStatus({
             </div>
           </>
         )}
-        {transferError && <p role="alert">{transferError}</p>}
+        {!changed && transferError && <p role="alert">{transferError}</p>}
       </div>
     </details>
   );

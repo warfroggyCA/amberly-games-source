@@ -90,6 +90,8 @@ export type SharedOperation =
   | {
       type: "delete-practice-game" | "remove-game";
       gameId: string;
+      /** Older retained removals predate the scorer-generation guard. */
+      generation?: number;
       expectedRevision: number;
       reason: string;
     }

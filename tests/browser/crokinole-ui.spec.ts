@@ -775,10 +775,12 @@ test("superadmin removes a regular Crokinole game without becoming scorer", asyn
     .click();
   const dialog = page.getByRole("dialog", { name: "End and remove game?" });
   await expect(
-    dialog.getByRole("button", { name: "Confirm", exact: true }),
+    dialog.getByRole("button", { name: "End and remove game", exact: true }),
   ).toBeDisabled();
   await dialog.getByLabel("Reason", { exact: true }).fill("Abandoned game");
-  await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+  await dialog
+    .getByRole("button", { name: "End and remove game", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/family$/);
   expect(fixture.shared.games).toHaveLength(0);
 });
@@ -837,4 +839,28 @@ test("a scorer change invalidates an open zero-round confirmation even after sco
     page.getByRole("button", { name: "Add Round 2", exact: true }),
   ).toBeVisible();
   expect(fixture.game().rounds).toHaveLength(1);
+});
+
+test("a scorer handoff blocks a removal reviewed before the handoff", async ({
+  page,
+}) => {
+  const fixture = await installFixture(page);
+  await page.goto("/family/crokinole/new");
+  await page.getByRole("button", { name: "Start game", exact: true }).click();
+  await page.getByText("Game administration", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "End and remove game", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "End and remove game?" });
+  await dialog.getByLabel("Reason", { exact: true }).fill("Duplicate");
+  fixture.shared.access[fixture.game().definition.id].generation += 2;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(dialog.getByRole("alert")).toContainText("Review the latest");
+  await expect(
+    dialog.getByRole("button", { name: "End and remove game", exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(fixture.shared.games).toHaveLength(1);
 });

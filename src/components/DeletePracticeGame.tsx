@@ -24,23 +24,58 @@ export function DeletePracticeGame({
   initialOpen?: boolean;
   onClose?: () => void;
 }) {
-  const [open, setOpen] = useState(initialOpen);
-  const [finalConfirm, setFinalConfirm] = useState(false);
-  const [confirmationReady, setConfirmationReady] = useState(false);
+  const state = store.getSnapshot();
+  const access = state.shared?.gameAccess[game.id];
+  const target = {
+    gameId: game.id,
+    revision: game.revision,
+    generation: access?.generation,
+  };
+  const [review, setReview] = useState<
+    (typeof target & { stage: "review" | "waiting" | "ready" }) | null
+  >(initialOpen ? { ...target, stage: "review" } : null);
+  const open = review !== null;
+  const finalConfirm = review?.stage === "waiting" || review?.stage === "ready";
+  const confirmationReady = review?.stage === "ready";
   useEffect(() => {
-    if (!finalConfirm) return;
-    const timer = setTimeout(() => setConfirmationReady(true), 500);
+    if (review?.stage !== "waiting") return;
+    const timer = setTimeout(
+      () =>
+        setReview((current) =>
+          current === review ? { ...review, stage: "ready" } : current,
+        ),
+      500,
+    );
     return () => clearTimeout(timer);
-  }, [finalConfirm]);
+  }, [review]);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const busy = useRef(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const state = store.getSnapshot();
+  function startReview() {
+    setError(null);
+    setReason("");
+    setAwaitingConfirmation(false);
+    setReview({ ...target, stage: "review" });
+  }
+  function closeReview() {
+    if (busy.current) return;
+    setReview(null);
+    onClose?.();
+  }
   if (state.shared?.member.role !== "superadmin") return children ?? null;
-  const practice = state.shared?.gameAccess[game.id]?.mode === "practice";
+  const practice = access?.mode === "practice";
+  const current = state.data.games.find((item) => item.id === game.id);
+  const changed =
+    review &&
+    (!access ||
+      !current ||
+      current.id !== review.gameId ||
+      current.revision !== review.revision ||
+      access.generation !== review.generation ||
+      (quit && (!store.canScore?.(game.id) || current.status === "finalized")));
   if (
     quit &&
     (game.status === "finalized" || (!open && !store.canScore?.(game.id)))
@@ -56,23 +91,15 @@ export function DeletePracticeGame({
   const remove = async (retry = false) => {
     if (busy.current || (!retry && (disabled || (!quit && !reason.trim()))))
       return;
-    if (quit && !retry) {
-      if (!finalConfirm || !confirmationReady) return;
-      const latest = store.getSnapshot();
-      const current = latest.data.games.find((item) => item.id === game.id);
-      if (
-        latest.shared?.member.role !== "superadmin" ||
-        !store.canScore?.(game.id) ||
-        !current ||
-        current.status === "finalized" ||
-        current.revision !== game.revision
-      ) {
-        setError(
-          "This game or your scoring access changed. Keep playing or close this confirmation, then review the current game before trying again. Nothing was discarded.",
-        );
-        return;
-      }
-    }
+    if (
+      !review ||
+      (!retry &&
+        (changed ||
+          awaitingConfirmation ||
+          !review.generation ||
+          (quit && !confirmationReady)))
+    )
+      return;
     busy.current = true;
     setWorking(true);
     setError(null);
@@ -83,12 +110,13 @@ export function DeletePracticeGame({
       } else {
         await store.administer({
           type: practice ? "delete-practice-game" : "remove-game",
-          gameId: game.id,
-          expectedRevision: game.revision,
+          gameId: review.gameId,
+          expectedRevision: review.revision,
+          generation: review.generation,
           reason: quit ? "Quit unfinished game" : reason.trim(),
         });
       }
-      setOpen(false);
+      setReview(null);
       onRemoved?.();
     } catch (e) {
       setAwaitingConfirmation(!!store.getSnapshot().unresolved);
@@ -106,7 +134,7 @@ export function DeletePracticeGame({
         <SwipeToDelete
           actionLabel={`${action}…`}
           disabled={disabled || working}
-          onDelete={() => setOpen(true)}
+          onDelete={startReview}
         >
           {children}
         </SwipeToDelete>
@@ -115,7 +143,7 @@ export function DeletePracticeGame({
           <button
             className={quit ? "button danger-outline" : "text-button"}
             disabled={disabled || working}
-            onClick={() => setOpen(true)}
+            onClick={startReview}
           >
             {quit ? action : `${action}…`}
           </button>
@@ -133,12 +161,8 @@ export function DeletePracticeGame({
                 ? "Delete this practice game?"
                 : `${action}?`
           }
-          onClose={() => {
-            if (!busy.current) {
-              setOpen(false);
-              onClose?.();
-            }
-          }}
+          dismissible={!working}
+          onClose={closeReview}
           className="practice-delete-confirm"
           initialFocusRef={quit ? cancelRef : undefined}
         >
@@ -161,10 +185,11 @@ export function DeletePracticeGame({
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (changed || awaitingConfirmation || disabled || working)
+                return;
               if (quit && !finalConfirm) {
                 setError(null);
-                setConfirmationReady(false);
-                setFinalConfirm(true);
+                setReview({ ...review, stage: "waiting" });
               } else void remove();
             }}
           >
@@ -181,10 +206,17 @@ export function DeletePracticeGame({
                 />
               </label>
             )}
-            {error && (
+            {changed && !working && !awaitingConfirmation ? (
               <p role="alert" className="error-banner">
-                {error}
+                The game or its scorer changed. Nothing was discarded. Close
+                this confirmation and review the latest game.
               </p>
+            ) : (
+              error && (
+                <p role="alert" className="error-banner">
+                  {error}
+                </p>
+              )
             )}
             {awaitingConfirmation && state.unresolved && (
               <p role="status">
@@ -205,10 +237,7 @@ export function DeletePracticeGame({
                 className="button light"
                 ref={cancelRef}
                 disabled={working}
-                onClick={() => {
-                  setOpen(false);
-                  onClose?.();
-                }}
+                onClick={closeReview}
               >
                 {awaitingConfirmation && state.unresolved
                   ? "Close for now"
@@ -225,8 +254,7 @@ export function DeletePracticeGame({
                   disabled={working}
                   onClick={() => {
                     setError(null);
-                    setConfirmationReady(false);
-                    setFinalConfirm(false);
+                    setReview({ ...review, stage: "review" });
                   }}
                 >
                   Back
@@ -236,6 +264,8 @@ export function DeletePracticeGame({
                 className="button danger-outline"
                 disabled={
                   disabled ||
+                  !!changed ||
+                  awaitingConfirmation ||
                   working ||
                   (!quit && !reason.trim()) ||
                   (quit && finalConfirm && !confirmationReady)
