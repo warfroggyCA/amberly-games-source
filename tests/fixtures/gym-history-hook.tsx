@@ -49,6 +49,7 @@ function Hook({ enabled }: { enabled: boolean }) {
         onPage={(cursor) => void h.history(cursor)}
         onReview={(id) => void h.review(id)}
         onRetry={h.retryHistory}
+        onReconnect={() => window.location.reload()}
       />
     </main>
   );

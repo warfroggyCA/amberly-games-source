@@ -1,6 +1,6 @@
 # Same-device Gym recovery
 
-Gym saves the current puzzle and draft in IndexedDB after each change. The welcome screen offers **Resume practice** or **Start new practice**. A new puzzle replaces the saved draft only after generation succeeds. Leaving through Back to Games waits for queued draft writes. Save failures are visible and do not remove the in-memory board.
+Gym saves the current puzzle and draft in IndexedDB after each change. The welcome screen offers **Resume practice** or **Start new practice**. Starting over from a saved draft or advancing past an unchecked placement asks for confirmation. The previous draft remains until the new puzzle is generated and stored. Back to Games and the explicit reconnection flow wait for queued draft and local history writes. A failed save leaves the puzzle in memory. The player can keep practising or choose **Leave anyway** or **Reload anyway**. Browser-level close, Back and reload cannot guarantee completion of pending writes.
 
 Opening draft or pending-history storage has a 15-second deadline. If opening stalls, Gym reports the storage failure instead of waiting indefinitely: practice can still start, and a failed save no longer traps Back to Games behind an opening request. The saved copy is left intact. Keep the page open to preserve unsaved work; reload to retry draft recovery. Connections that finish opening after failure are closed without starting a read or write. This deadline covers opening storage, not a transaction already in progress.
 

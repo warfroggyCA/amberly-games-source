@@ -158,6 +158,9 @@ test("official lookup preserves tiles, recovers publisher failure, refreshes sco
   await page
     .getByRole("button", { name: "Next random puzzle", exact: true })
     .click();
+  await page
+    .getByRole("button", { name: "Replace puzzle", exact: true })
+    .click();
   await expect(
     page.getByText("Test generation interruption", { exact: true }),
   ).toBeVisible();
@@ -184,6 +187,9 @@ test("official lookup preserves tiles, recovers publisher failure, refreshes sco
   await page.reload();
   await page
     .getByRole("button", { name: "Start new practice", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Replace puzzle", exact: true })
     .click();
   await square.click();
   await page.locator(`[data-gym-rack] [data-rack-id="${move.id}"]`).click();

@@ -145,15 +145,20 @@ function HistoryContent({
           {detail.replay ? "Repeated board" : "First saved encounter"}.
           Reviewing does not change your recorded attempts.
         </p>
-        <div className="gym-history-board" aria-label="Original practice board">
+        <div
+          className="gym-history-board"
+          role="group"
+          aria-label="Original practice board"
+        >
           {detail.puzzle.position.board.flatMap((row, r) =>
             row.map((tile, c) => (
               <span
                 key={`${r}:${c}`}
+                role="img"
                 className={
                   tile ? "has-tile" : `premium-${premiumAt(r, c) ?? "plain"}`
                 }
-                aria-label={`${String.fromCharCode(65 + c)}${r + 1}${tile ? `: ${tile.letter}${tile.blank ? " blank" : ""}` : " empty"}`}
+                aria-label={`${String.fromCharCode(65 + c)}${r + 1}${tile ? `: ${tile.letter}${tile.blank ? " blank" : ""}` : ` empty${premiumAt(r, c) ? ` ${premiumAt(r, c)}` : ""}`}`}
               >
                 {tile?.letter ?? premiumAt(r, c) ?? ""}
                 {tile && (
@@ -296,20 +301,19 @@ export function GymHistory({
   onReview,
   onPage,
   onRetry,
+  onReconnect,
 }: {
   state: GymReadState;
   onReview: (id: string) => void;
   onPage: (cursor?: string) => void;
   onRetry: () => void;
+  onReconnect: () => void;
 }) {
   if (state.kind === "denied")
     return (
       <section aria-label="Practice history access">
         <p role="alert">{state.message}</p>
-        <button
-          className="button light"
-          onClick={() => window.location.reload()}
-        >
+        <button className="button light" onClick={onReconnect}>
           Reload to reconnect
         </button>
       </section>

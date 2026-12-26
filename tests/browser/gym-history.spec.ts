@@ -115,9 +115,15 @@ test("Gym queues offline help, recovers after reload, and retrieves profile hist
     page.getByText("Offline test: pending saves kept", { exact: true }),
   ).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
+  const retrySync = page.getByRole("button", {
+    name: "Retry sync",
+    exact: true,
+  });
+  await expect(retrySync).toBeEnabled();
   offline = false;
-  await page.getByRole("button", { name: "Retry sync", exact: true }).click();
+  await retrySync.click();
   await expect.poll(() => received.size).toBe(2);
+  await expect(retrySync).toHaveCount(0);
   expect([...received.values()].map((r) => r.event.payload.type)).toEqual([
     "hint",
     "solve",

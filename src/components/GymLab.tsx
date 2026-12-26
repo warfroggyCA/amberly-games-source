@@ -204,6 +204,17 @@ export function GymLab({
   const [liveCoaching, setLiveCoaching] = useState(true);
   const [petPaused, setPetPaused] = useState(false);
   const [leavePrompt, setLeavePrompt] = useState(false);
+  const [replacePrompt, setReplacePrompt] = useState(false);
+  const [exit, setExit] = useState<
+    | { kind: "checking" }
+    | {
+        kind: "unsaved";
+        destination: "reload" | "leave";
+        draftSaved: boolean;
+        eventsSaved: boolean;
+      }
+    | null
+  >(null);
   const history = useRef<Draft[]>([]);
   const [undoCount, setUndoCount] = useState(0);
   const [undoSnapshots, setUndoSnapshots] = useState<Draft[]>([]);
@@ -226,6 +237,27 @@ export function GymLab({
   const suppressClick = useRef<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLElement>(null);
+  const scoreRef = useRef<HTMLParagraphElement>(null);
+  const [jump, setJump] = useState<{
+    target: "board" | "hint" | "score";
+  } | null>(null);
+  useEffect(() => {
+    if (!jump) return;
+    const target =
+      jump.target === "board"
+        ? boardRef.current
+        : jump.target === "hint"
+          ? hintRef.current
+          : scoreRef.current;
+    if (!target || document.querySelector("dialog[open]")) return;
+    const rect = target.getBoundingClientRect();
+    if (rect.top < 0 || rect.bottom > window.innerHeight) {
+      target.scrollIntoView({ block: "center", inline: "nearest" });
+      // Keep keyboard navigation in the newly visible part of the page.
+      target.focus({ preventScroll: true });
+    }
+  }, [jump]);
   const dragViewport = useRef<GymDragViewport | null>(null);
   useEffect(() => {
     reducedMotionRef.current = reducedMotion;
@@ -374,8 +406,33 @@ export function GymLab({
     setExploredMove(null);
     setMovesOpen(false);
   }
-  async function leavePractice() {
-    await recovery.flush();
+  async function exitPractice(destination: "leave" | "reload") {
+    if (exit) return;
+    if (!ready) {
+      finishExit(destination);
+      return;
+    }
+    setLeavePrompt(false);
+    if (historyOpen) {
+      historySync.close();
+      setHistoryOpen(false);
+    }
+    setExit({ kind: "checking" });
+    const [draftSaved, eventsSaved] = await Promise.all([
+      recovery.flush(),
+      historySync.persistPending(),
+    ]);
+    if (!draftSaved || !eventsSaved) {
+      setExit({ kind: "unsaved", destination, draftSaved, eventsSaved });
+      return;
+    }
+    finishExit(destination);
+  }
+  function finishExit(destination: "leave" | "reload") {
+    if (destination === "reload") {
+      window.location.reload();
+      return;
+    }
     stop();
     validityWorker.current?.terminate();
     validityWorker.current = null;
@@ -396,6 +453,7 @@ export function GymLab({
     gesture.current = null;
     setIntroduced(true);
     setLeavePrompt(false);
+    setExit(null);
     router.push(gamesHref);
   }
   function edit(operation: (value: Draft) => Draft, remember = true) {
@@ -676,6 +734,7 @@ export function GymLab({
             snapshot.reducedMotion
           )
             restoreLegacyReduction();
+          setJump({ target: "board" });
           setLiveCoaching(snapshot.liveCoaching);
           setPetPaused(snapshot.petPaused);
           setIntroduced(true);
@@ -691,6 +750,7 @@ export function GymLab({
           setReferencePending(false);
           const next = data as Ready;
           setReady(next);
+          setJump({ target: "board" });
           historySync.start(next.puzzle);
           history.current = [];
           setUndoCount(0);
@@ -724,6 +784,7 @@ export function GymLab({
           );
         } else if (data.type === "check") {
           setGrade(data.grade);
+          setJump({ target: "score" });
           if (attemptId)
             historySync.record({
               type: "score",
@@ -741,8 +802,17 @@ export function GymLab({
       fail("This browser could not start the analysis worker. Please retry.");
     }
   }
+  function requestPuzzle() {
+    if (ready ? draft.tiles.length && !grade && !reveal : recovery.saved) {
+      setReplacePrompt(true);
+      return;
+    }
+    generate();
+  }
   function generate() {
-    if (busy || !catalogLoaded) return;
+    setReplacePrompt(false);
+    if (busy || !catalogLoaded || (profileHistory && !getHistoryOwner()))
+      return;
     const seed = [...crypto.getRandomValues(new Uint32Array(4))]
       .map((n) => n.toString(16).padStart(8, "0"))
       .join("");
@@ -1122,32 +1192,45 @@ export function GymLab({
                 Back to Games
               </Link>
             )}
-            <button
-              className="button light"
-              onClick={() => setSettingsOpen(true)}
-            >
-              Settings
-            </button>
             {ready && (
               <button
                 className="button light"
                 onClick={() => {
                   if (draft.tiles.length || grade || hint || reveal)
                     setLeavePrompt(true);
-                  else leavePractice();
+                  else void exitPractice("leave");
                 }}
               >
                 Back to Games
               </button>
             )}
+            <button
+              className="button light"
+              onClick={() => setSettingsOpen(true)}
+            >
+              Settings
+            </button>
             <button className="button light" onClick={() => setHelp(true)}>
               How to play
             </button>
           </div>
         </header>
         {profileHistory ? (
-          <div className="gym-profile-status">
-            <p role="status">{historySync.status}</p>
+          <div
+            className="gym-profile-status"
+            data-attention={
+              historySync.denied ||
+              historySync.syncNeedsRetry ||
+              (!historySync.identity && historySync.canRetry) ||
+              undefined
+            }
+          >
+            <p role="status">
+              {historySync.syncNeedsRetry && (
+                <strong>Profile sync paused. </strong>
+              )}
+              <span>{historySync.status}</span>
+            </p>
             <button
               className="text-button"
               onClick={() => {
@@ -1158,13 +1241,24 @@ export function GymLab({
             >
               My practice history
             </button>
-            <button
-              className="text-button"
-              onClick={historySync.retry}
-              disabled={!historySync.canRetry}
-            >
-              {historySync.identity ? "Retry sync" : "Retry connection"}
-            </button>
+            {historySync.denied
+              ? !historyOpen && (
+                  <button
+                    className="text-button"
+                    onClick={() => void exitPractice("reload")}
+                  >
+                    Reload to reconnect
+                  </button>
+                )
+              : (!historySync.identity || historySync.syncNeedsRetry) && (
+                  <button
+                    className="text-button"
+                    onClick={historySync.retry}
+                    disabled={!historySync.canRetry}
+                  >
+                    {historySync.identity ? "Retry sync" : "Retry connection"}
+                  </button>
+                )}
           </div>
         ) : (
           <p className="gym-preview-note">
@@ -1174,9 +1268,11 @@ export function GymLab({
           </p>
         )}
 
-        <p className="gym-preview-note" role="status">
-          {recovery.status}
-        </p>
+        {(ready || !historySync.denied) && (
+          <p className="gym-preview-note" role="status">
+            {recovery.status}
+          </p>
+        )}
         {catalogError && (
           <p role="alert">
             {catalogError}{" "}
@@ -1214,42 +1310,72 @@ export function GymLab({
         {!ready ? (
           <section className="gym-welcome">
             <div className="gym-welcome-copy">
-              <h2>A fresh board. A better next move.</h2>
-              <p>
-                Practise on a randomly generated position. Find your word,
-                compare its score, and explore what you missed.
-              </p>
-              <p>
-                One practice mode for points and strategy. Get exact score
-                feedback as you learn; optional strategy coaching compares
-                likely replies and the tiles you keep.
-              </p>
-              <p>Two players · Untimed · Seven tiles</p>
-              {recovery.saved && (
+              <div className="gym-welcome-intro">
+                <h2>Can you find the top score?</h2>
+                <p>
+                  Seven tiles. No timer. Play one move, then compare it with the
+                  best on the board.
+                </p>
+              </div>
+              <div className="gym-start">
+                {recovery.saved && (
+                  <button
+                    className="button primary"
+                    disabled={!!busy || !catalogLoaded}
+                    onClick={resumePractice}
+                  >
+                    Resume practice
+                  </button>
+                )}
+                <fieldset disabled={!!busy}>
+                  <legend>
+                    {recovery.saved
+                      ? "For a new puzzle"
+                      : "How would you like to practise?"}
+                  </legend>
+                  <div className="gym-mode-choice">
+                    <label>
+                      <input
+                        type="radio"
+                        name="practice-coaching"
+                        checked={liveCoaching}
+                        onChange={() => setLiveCoaching(true)}
+                      />
+                      With coaching
+                    </label>
+                    <label>
+                      <input
+                        type="radio"
+                        name="practice-coaching"
+                        checked={!liveCoaching}
+                        onChange={() => setLiveCoaching(false)}
+                      />
+                      On my own
+                    </label>
+                  </div>
+                  <p role="status">
+                    {liveCoaching
+                      ? "See how strong your score is as you play. This counts as assisted practice."
+                      : "See your ranking after Check move. For an unassisted first try, use a fresh board and check before getting help."}
+                  </p>
+                </fieldset>
                 <button
-                  className="button primary"
-                  disabled={!!busy || !catalogLoaded}
-                  onClick={resumePractice}
+                  className={
+                    recovery.saved
+                      ? "button light gym-new-practice"
+                      : "button primary"
+                  }
+                  disabled={
+                    !!busy ||
+                    !catalogLoaded ||
+                    !recovery.loaded ||
+                    (profileHistory && !historySync.identity)
+                  }
+                  onClick={requestPuzzle}
                 >
-                  Resume practice
+                  {recovery.saved ? "Start new practice" : "Start practice"}
                 </button>
-              )}
-              <button
-                className={
-                  recovery.saved
-                    ? "button light gym-new-practice"
-                    : "button primary"
-                }
-                disabled={
-                  !!busy ||
-                  !catalogLoaded ||
-                  !recovery.loaded ||
-                  (profileHistory && !historySync.identity)
-                }
-                onClick={generate}
-              >
-                {recovery.saved ? "Start new practice" : "Start practice"}
-              </button>
+              </div>
             </div>
             {motionReady ? (
               <Image
@@ -1263,7 +1389,7 @@ export function GymLab({
                 alt="A cheerful dog lifting weights made from Scrabble letter tiles"
                 width={640}
                 height={640}
-                sizes="(max-width: 650px) 75vw, 420px"
+                sizes="(max-width: 650px) 42vw, 420px"
                 loading="eager"
               />
             ) : (
@@ -1313,11 +1439,13 @@ export function GymLab({
                   square, type rack letters to place them. Press ? to choose a
                   blank’s letter. Backspace undoes the last draft action.
                 </p>
+                {/* Explicit Tab stops keep the rack reachable after a roving square on iOS WebKit. */}
                 <div className="gym-board-scroll">
                   <div
                     key={ready.puzzle.seed}
                     className={`gym-board${introduced ? "" : " gym-intro"}`}
                     ref={boardRef}
+                    tabIndex={-1}
                     role="group"
                     aria-label="Scrabble practice board"
                     aria-describedby="gym-board-keyboard-help"
@@ -1501,6 +1629,7 @@ export function GymLab({
                 </div>
                 {!introduced && (
                   <button
+                    tabIndex={0}
                     className="button light gym-skip-intro"
                     onClick={() => {
                       if (timer.current) clearTimeout(timer.current);
@@ -1562,6 +1691,7 @@ export function GymLab({
                   </span>
                   {draft.cursor && (
                     <button
+                      tabIndex={0}
                       className="text-button"
                       disabled={controlsDisabled}
                       onClick={() => {
@@ -1589,6 +1719,7 @@ export function GymLab({
                     const used = draft.tiles.some((t) => t.id === id);
                     return (
                       <button
+                        tabIndex={0}
                         key={id}
                         type="button"
                         data-rack-id={id}
@@ -1630,6 +1761,7 @@ export function GymLab({
                     aria-label="Rack controls"
                   >
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={controlsDisabled || undoCount === 0}
                       aria-label="Undo"
@@ -1639,6 +1771,7 @@ export function GymLab({
                       <span aria-hidden="true">↶</span>
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={
                         !!busy ||
@@ -1653,6 +1786,7 @@ export function GymLab({
                       <span aria-hidden="true">⇊</span>
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={controlsDisabled}
                       aria-label="Shuffle rack"
@@ -1676,6 +1810,7 @@ export function GymLab({
                   </div>
                   <div className="gym-play-controls">
                     <button
+                      tabIndex={0}
                       className="button primary"
                       disabled={
                         controlsDisabled ||
@@ -1693,6 +1828,7 @@ export function GymLab({
                       Check move
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={
                         !!busy ||
@@ -1706,12 +1842,15 @@ export function GymLab({
                           type: "hint",
                           level: Math.min(hint + 1, 3),
                         });
+                        setMessage("");
                         setHint((n) => Math.min(n + 1, 3));
+                        setJump({ target: "hint" });
                       }}
                     >
                       Hint{hint ? ` ${hint}/3` : ""}
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={!!busy || referencePending || !introduced}
                       onClick={() => {
@@ -1723,7 +1862,9 @@ export function GymLab({
                         setMovesOpen(false);
                         setExploredMove(null);
                         if (!reveal) historySync.record({ type: "solve" });
+                        setMessage("");
                         setReveal(!reveal);
+                        setJump({ target: "board" });
 
                         setSolutionIndex(0);
                         setHint(3);
@@ -1732,6 +1873,7 @@ export function GymLab({
                       {reveal ? "My move" : "Solve"}
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={
                         !!busy ||
@@ -1748,6 +1890,7 @@ export function GymLab({
                       All moves
                     </button>
                     <button
+                      tabIndex={0}
                       className="button light"
                       disabled={
                         !!busy || !introduced || !!blank || !catalogLoaded
@@ -1850,7 +1993,12 @@ export function GymLab({
                       </p>
                     )}
                     {grade && !reveal && (
-                      <p className="gym-score">
+                      <p
+                        className="gym-score"
+                        role="status"
+                        ref={scoreRef}
+                        tabIndex={-1}
+                      >
                         <strong>{grade.points}</strong> points
                         <br />
                         <span>
@@ -1991,6 +2139,8 @@ export function GymLab({
                     {!!hint && best && (
                       <section
                         className="gym-hints"
+                        ref={hintRef}
+                        tabIndex={-1}
                         aria-label="Revealed hints"
                       >
                         <h3>Hints</h3>
@@ -2004,7 +2154,10 @@ export function GymLab({
                             className="button light"
                             disabled={!!busy || referencePending || !introduced}
                             aria-pressed={pointToHint}
-                            onClick={() => setPointToHint((shown) => !shown)}
+                            onClick={() => {
+                              if (!pointToHint) setJump({ target: "board" });
+                              setPointToHint((shown) => !shown);
+                            }}
                           >
                             {pointToHint
                               ? "Hide board pointer"
@@ -2049,8 +2202,10 @@ export function GymLab({
                     )}
                     <button
                       className="button light"
-                      disabled={!!busy}
-                      onClick={generate}
+                      disabled={
+                        !!busy || (profileHistory && !historySync.identity)
+                      }
+                      onClick={requestPuzzle}
                     >
                       Next random puzzle
                     </button>
@@ -2075,6 +2230,7 @@ export function GymLab({
             <GymHistory
               state={historySync.readState}
               onRetry={historySync.retryHistory}
+              onReconnect={() => void exitPractice("reload")}
               onReview={(id) => void historySync.review(id)}
               onPage={(cursor) => void historySync.history(cursor)}
             />
@@ -2107,7 +2263,8 @@ export function GymLab({
             </label>
             <p>
               Show score strength while experimenting. Turn it off to wait until
-              Check move for rankings.
+              Check move for rankings. Using live coaching counts as assisted
+              practice, even if you turn it off later.
             </p>
             <label className="gym-setting">
               <input
@@ -2181,6 +2338,15 @@ export function GymLab({
                 Answer now
               </button>
             )}
+            {!busy && message && (
+              <button
+                className="icon-button"
+                aria-label="Dismiss practice message"
+                onClick={() => setMessage("")}
+              >
+                ×
+              </button>
+            )}
             {busy && (
               <button
                 className="text-button"
@@ -2193,6 +2359,65 @@ export function GymLab({
               </button>
             )}
           </div>
+        )}
+        {replacePrompt && (
+          <Modal
+            title="Replace this puzzle?"
+            onClose={() => setReplacePrompt(false)}
+          >
+            <p>
+              A new board replaces the puzzle on this device.
+              {profileHistory && " Your saved attempts stay in your history."}
+            </p>
+            <div className="gym-header-actions">
+              <button
+                className="button light"
+                onClick={() => setReplacePrompt(false)}
+              >
+                Keep puzzle
+              </button>
+              <button
+                className="button primary"
+                disabled={!!busy || (profileHistory && !historySync.identity)}
+                onClick={generate}
+              >
+                Replace puzzle
+              </button>
+            </div>
+          </Modal>
+        )}
+        {exit?.kind === "checking" && (
+          <Modal
+            title="Saving on this device"
+            dismissible={false}
+            onClose={() => {}}
+          >
+            <p role="status">Checking your practice before leaving…</p>
+          </Modal>
+        )}
+        {exit?.kind === "unsaved" && (
+          <Modal title="Practice isn’t saved" onClose={() => setExit(null)}>
+            <p>
+              {!exit.draftSaved && recovery.status}{" "}
+              {!exit.eventsSaved &&
+                "This device couldn’t queue your latest attempts."}{" "}
+              {exit.destination === "reload" ? "Reloading" : "Leaving"} will
+              lose unsaved changes.
+            </p>
+            <div className="gym-header-actions">
+              <button className="button light" onClick={() => setExit(null)}>
+                Keep practising
+              </button>
+              <button
+                className="button danger"
+                onClick={() => finishExit(exit.destination)}
+              >
+                {exit.destination === "reload"
+                  ? "Reload anyway"
+                  : "Leave anyway"}
+              </button>
+            </div>
+          </Modal>
         )}
         {leavePrompt && (
           <Modal
@@ -2211,7 +2436,10 @@ export function GymLab({
               >
                 Keep practising
               </button>
-              <button className="button primary" onClick={leavePractice}>
+              <button
+                className="button primary"
+                onClick={() => void exitPractice("leave")}
+              >
                 Leave practice
               </button>
             </div>

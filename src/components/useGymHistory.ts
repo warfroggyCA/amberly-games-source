@@ -61,6 +61,7 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
     [readState, setReadState] = useState<GymReadState>({ kind: "closed" }),
     [practiceOwner, setPracticeOwner] = useState<GymIdentity | null>(null),
     [denied, setDenied] = useState(false),
+    [syncNeedsRetry, setSyncNeedsRetry] = useState(false),
     [connectionState, setConnectionState] = useState<
       "connecting" | "failed" | "complete"
     >(enabled ? "connecting" : "complete");
@@ -106,7 +107,7 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
     readAbort.current = null;
   }, []);
   const denialMessage =
-    "Profile history access is unavailable or your account/profile changed. Your pending practice is kept for its original profile. Reload to reconnect; check your profile through Games.";
+    "Profile unavailable or changed. Pending practice stays with its original profile. Reload to reconnect.";
   const deny = useCallback(
     (owner: GymIdentity | null) => {
       if (!alive.current || (owner && !sameGymOwner(current.current, owner)))
@@ -119,6 +120,7 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
       retryTimer.current = null;
       setIdentity(null);
       setDenied(true);
+      setSyncNeedsRetry(false);
       setStatus(denialMessage);
       updateRead({ kind: "denied", message: denialMessage });
     },
@@ -174,6 +176,7 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
         }
         const remaining = await pendingGymEvents(owner);
         if (!isCurrent()) return;
+        setSyncNeedsRetry(remaining.length > 0);
         setStatus(
           storageFailure.current ??
             (remaining.length
@@ -189,6 +192,7 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
           deny(owner);
           return;
         }
+        setSyncNeedsRetry(true);
         setStatus(e instanceof Error ? e.message : "Waiting to sync");
         if (retryTimer.current) clearTimeout(retryTimer.current);
         retryTimer.current = setTimeout(() => {
@@ -393,14 +397,14 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
       } catch {
         s.failed = true;
         storageFailure.current =
-          "Practice could not be saved on this device. This session is not recoverable after refresh.";
+          "This device couldn’t queue your profile history. Keep this page open.";
         if (
           alive.current &&
           !accessDenied.current &&
           sameGymOwner(current.current, owner)
         )
           setStatus(
-            "Practice could not be saved on this device. Keep this page open; this session is not recoverable after refresh.",
+            "This device couldn’t queue your profile history. Keep this page open.",
           );
       }
     });
@@ -515,6 +519,12 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
     record,
     history: (cursor?: string) => navigate({ kind: "list", cursor }),
     review: (id: string) => navigate({ kind: "detail", id }),
+    syncNeedsRetry: enabled && !denied && syncNeedsRetry,
+    // Drain local writes before navigation. Network delivery can resume later.
+    persistPending: async () => {
+      await writing.current;
+      return !storageFailure.current;
+    },
     canRetry:
       enabled && !denied && (connectionState === "failed" || !!identity),
     retry: () => void retryRef.current(),

@@ -191,7 +191,10 @@ test("close and reopen invalidates late detail success and error", async ({
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Retry sync", exact: true }),
-  ).toBeEnabled();
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Profile connected", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Practice history" }),
   ).toContainText("3 attempts");
@@ -230,7 +233,10 @@ for (const [status, body] of [
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Retry connection", exact: true }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Reload to reconnect", exact: true }),
+    ).toBeEnabled();
     await expect(
       page.getByRole("button", { name: "Start practice", exact: true }),
     ).toBeDisabled();
@@ -289,7 +295,10 @@ for (const failure of [
     ).toBeEnabled();
     await expect(
       page.getByRole("button", { name: "Retry sync", exact: true }),
-    ).toBeEnabled();
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Profile connected", { exact: true }),
+    ).toBeVisible();
     await page
       .getByRole("button", { name: "Retry history", exact: true })
       .click();
@@ -437,5 +446,8 @@ test("current account change during a read rejects old success and requires relo
   await close(page);
   await expect(
     page.getByRole("button", { name: "Retry connection", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Reload to reconnect", exact: true }),
+  ).toBeEnabled();
 });

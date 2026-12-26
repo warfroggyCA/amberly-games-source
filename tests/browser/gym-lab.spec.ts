@@ -133,6 +133,7 @@ test("fresh board, direction toggle, owned tile placement, undo, clear and solve
     page.getByRole("button", { name: "Hint 1/3", exact: true }),
   ).toBeVisible();
   const hints = page.getByRole("region", { name: "Revealed hints" });
+  await expect(hints.locator("li").first()).toBeInViewport();
   const firstHint = await hints.locator("li").first().innerText();
   await page.getByRole("button", { name: "Hint 1/3", exact: true }).click();
   await expect(hints.locator("li")).toHaveCount(2);
@@ -141,7 +142,7 @@ test("fresh board, direction toggle, owned tile placement, undo, clear and solve
     .getByRole("button", { name: "Point to a square", exact: true })
     .click();
   await expect(board.locator(".is-hint-target")).toHaveCount(1);
-  await expect(board.locator(".gym-hint-pointer")).toBeVisible();
+  await expect(board.locator(".gym-hint-pointer")).toBeInViewport();
   await expect(board.locator(".is-draft")).toHaveCount(0);
   await page.getByRole("button", { name: "Hint 2/3", exact: true }).click();
   await expect(hints.locator("li")).toHaveCount(3);
@@ -522,6 +523,16 @@ test("Undo restores moved tiles, Return all and shuffle; leaving has a safe way 
   await expect(board).toHaveCount(0);
   await page.getByRole("link", { name: "Open Gym", exact: true }).click();
   await startPractice(page);
+  await page.getByRole("button", { name: "Keep puzzle", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Resume practice", exact: true }),
+  ).toBeEnabled();
+  await page
+    .getByRole("button", { name: "Start new practice", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Replace puzzle", exact: true })
+    .click();
   await expect(board).toBeVisible({ timeout: 25000 });
   await expect(
     page.getByRole("button", { name: "Undo", exact: true }),

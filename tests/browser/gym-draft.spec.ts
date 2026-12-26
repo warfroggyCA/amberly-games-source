@@ -164,6 +164,17 @@ test("a stalled draft save preserves the board and lets Back to Games finish", a
   await page
     .getByRole("button", { name: "Leave practice", exact: true })
     .click();
+  const warning = page.getByRole("dialog", { name: "Practice isn’t saved" });
+  await expect(warning).toContainText("will lose unsaved changes");
+  await warning.getByRole("button", { name: "Keep practising" }).click();
+  await expect.poll(draftIdentity).toBe(placed);
+  await page
+    .getByRole("button", { name: "Back to Games", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Leave practice", exact: true })
+    .click();
+  await warning.getByRole("button", { name: "Leave anyway" }).click();
   await expect(page).toHaveURL(/\/gym-lab\/games$/);
 });
 

@@ -30,8 +30,12 @@ behavior changes are involved.
 
 [Same-device recovery](gym-draft-recovery.md) describes puzzle, rack, tile and
 undo restoration. Recovery is promised only after the current snapshot is
-successfully stored. Storage failure retains the explicit **Leave practice**
-path. [Word lookup](gym-word-lookup.md) is already available and uses the existing
+successfully stored. **Retry connection** applies to initial connection failures.
+**Retry sync** appears only while a profile sync needs attention. The separate
+**Retry history** retries the specific read that failed. After access is denied,
+**Reload to reconnect** is available inside and outside the history dialog.
+Before leaving or reloading, the app waits for local draft and event writes.
+If storage failed, the player can keep practising or explicitly discard unsaved changes. [Word lookup](gym-word-lookup.md) is already available and uses the existing
 verified-word catalog.
 
 ## Regression coverage
