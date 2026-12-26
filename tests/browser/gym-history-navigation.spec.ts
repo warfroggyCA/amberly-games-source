@@ -451,3 +451,94 @@ test("current account change during a read rejects old success and requires relo
     page.getByRole("button", { name: "Reload to reconnect", exact: true }),
   ).toBeEnabled();
 });
+
+const longPage = {
+  ...list,
+  sessions: Array.from({ length: 18 }, (_, i) => ({
+    ...list.sessions[0],
+    id:
+      i === 17
+        ? sessionId
+        : `d1111111-1111-4111-8111-${String(i).padStart(12, "0")}`,
+    createdAt: new Date(
+      Date.parse(list.sessions[0].createdAt) - 1000 * (i + 1),
+    ).toISOString(),
+    attempts: i === 17 ? 9 : 2,
+  })),
+};
+
+test("older practice review returns to the same page and session", async ({
+  page,
+}) => {
+  await setup(page);
+  await open(page, 1);
+  await finish(page, 0, { ...list, nextCursor: "older-page" });
+  await page.getByRole("button", { name: "Older practice" }).click();
+  await count(page, 2);
+  await finish(page, 1, longPage);
+  const sessions = page.getByRole("button", { name: /2 attempts/ });
+  await expect(sessions).toHaveCount(17);
+  expect(new Set(await sessions.allTextContents()).size).toBe(17);
+  const row = page.getByRole("button", { name: /9 attempts/ });
+  await row.click();
+  await count(page, 3);
+  await finish(page, 2, detail);
+  const back = page.getByRole("button", { name: "Back to practice history" });
+  await back.click();
+  await count(page, 4);
+  const read = await page.evaluate(() => window.gymReads[3].url);
+  expect(new URL(read, page.url()).searchParams.get("cursor")).toBe(
+    "older-page",
+  );
+  await finish(page, 3, { error: "Reconnect to see the page." }, 503);
+  await page.getByRole("button", { name: "Retry history" }).click();
+  await count(page, 5);
+  const retry = await page.evaluate(() => window.gymReads[4].url);
+  expect(new URL(retry, page.url()).searchParams.get("cursor")).toBe(
+    "older-page",
+  );
+  await finish(page, 4, longPage);
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Close dialog" }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Latest practice" }).click();
+  await count(page, 6);
+  const latest = await page.evaluate(() => window.gymReads[5].url);
+  expect(new URL(latest, page.url()).searchParams.has("cursor")).toBe(false);
+  await finish(page, 5, list);
+  await expect(
+    page.getByRole("button", { name: /3 attempts/ }),
+  ).toBeInViewport();
+});
+test("a long history keeps its exit, recovery, and the selected practice board in reach", async ({
+  page,
+}) => {
+  await setup(page);
+  await open(page, 1);
+  await finish(page, 0, longPage);
+  const row = page.getByRole("button", { name: /9 attempts/ });
+  await row.click();
+  await count(page, 2);
+  await finish(page, 1, { error: "Practice temporarily unavailable" }, 503);
+  const retry = page.getByRole("button", { name: "Retry history" });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.getByRole("button", { name: "Close dialog" }),
+  ).toBeInViewport({ ratio: 1 });
+  await retry.click();
+  await count(page, 3);
+  await finish(page, 2, detail);
+  const back = page.getByRole("button", { name: "Back to practice history" });
+  await expect(back).toBeFocused();
+  await expect(back).toBeInViewport({ ratio: 1 });
+  await page
+    .getByRole("group", { name: "Original practice board" })
+    .evaluate((n) => n.scrollIntoView({ block: "end" }));
+  await expect(
+    page.getByRole("button", { name: "Close dialog" }),
+  ).toBeInViewport({ ratio: 1 });
+  await close(page);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

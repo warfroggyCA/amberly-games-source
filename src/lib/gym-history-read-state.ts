@@ -13,10 +13,22 @@ export const sameGymOwner = (a: GymIdentity | null, b: GymIdentity | null) =>
   a.userId === b.userId &&
   a.playerId === b.playerId;
 export type HistoryTarget =
-  { kind: "list"; cursor?: string } | { kind: "detail"; id: string };
+  | { kind: "list"; cursor?: string; returnTo?: string }
+  | { kind: "detail"; id: string };
 export type HistoryContent =
-  | { kind: "list"; owner: GymIdentity; page: GymHistory }
-  | { kind: "detail"; owner: GymIdentity; detail: GymSessionDetail };
+  | {
+      kind: "list";
+      owner: GymIdentity;
+      page: GymHistory;
+      cursor?: string;
+      returnTo?: string;
+    }
+  | {
+      kind: "detail";
+      owner: GymIdentity;
+      detail: GymSessionDetail;
+      cursor?: string;
+    };
 export type GymReadState =
   | { kind: "closed" }
   | { kind: "loading"; target: HistoryTarget; retained: HistoryContent | null }

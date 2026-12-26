@@ -38,12 +38,26 @@ Before leaving or reloading, the app waits for local draft and event writes.
 If storage failed, the player can keep practising or explicitly discard unsaved changes. [Word lookup](gym-word-lookup.md) is already available and uses the existing
 verified-word catalog.
 
+## Returning from a review
+
+The history list shows the session totals and recent sessions first. See my
+progress expands the detailed measures for this profile. The dialog keeps its
+title and exit in view while the list or the original board scrolls. A failed
+read brings Retry history into view alongside the stale-state notice.
+
+The last successful page carries its cursor into a saved review. Back to
+practice history fetches that page again under current authorization, then
+returns focus to the selected session when it is still present. Retry uses the
+same target. Refresh history reloads the current page. Latest practice goes
+back to the newest sessions. Navigation state lives only in the open view.
+Closing, losing access and changing the owner discard it.
+
 ## Regression coverage
 
 `tests/browser/gym-history-hook.spec.ts` mounts the real hook and history
 component under React Strict Mode in a test-only browser fixture.
 `tests/browser/gym-history-navigation.spec.ts` operates the actual GymLab. Their
-30 cases per browser profile include ignored aborts, both response orders,
+cases include older-page return, keyboard focus, ignored aborts, both response orders,
 close/reopen, delayed sync prerequisites, stale flush/account checks, denial with
 malformed bodies, retryable failures, owner changes and original-owner refresh
 recovery. Existing draft tests also verify explicit leave after storage failure.

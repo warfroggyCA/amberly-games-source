@@ -2281,6 +2281,7 @@ export function GymLab({
         {historyOpen && (
           <Modal
             title="My practice history"
+            className="review-dialog"
             onClose={() => {
               historySync.close();
               setHistoryOpen(false);
@@ -2291,7 +2292,7 @@ export function GymLab({
               onRetry={historySync.retryHistory}
               onReconnect={() => void exitPractice("reload")}
               onReview={(id) => void historySync.review(id)}
-              onPage={(cursor) => void historySync.history(cursor)}
+              onPage={historySync.history}
             />
           </Modal>
         )}

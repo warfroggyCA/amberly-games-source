@@ -147,7 +147,10 @@ test("Gym queues offline help, recovers after reload, and retrieves profile hist
     await expect(
       other.getByRole("region", { name: "Practice history" }),
     ).toContainText("0 attempts");
-    await other.getByRole("button", { name: /0 attempts/ }).click();
+    const unchecked = other.getByRole("button", { name: /0 attempts/ });
+    await expect(unchecked).toContainText("No moves checked");
+    await expect(unchecked).not.toContainText(/assisted|help/i);
+    await unchecked.click();
     await expect(
       other.getByRole("region", { name: "Saved practice review" }),
     ).toContainText("Hint 1 viewed");

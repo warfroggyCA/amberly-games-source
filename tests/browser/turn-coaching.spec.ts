@@ -132,7 +132,14 @@ test("guest privately compares the original turn with distinct medals; reload lo
   await expect(page.getByRole("button", { name: /^bronze ·/ })).toBeVisible();
   await expect(page.locator(".coaching-board .fresh")).toHaveCount(3);
   await page.getByRole("button", { name: /^gold ·/ }).click();
-  await expect(page.locator(".coaching-board")).toBeVisible();
+  const board = page.locator(".coaching-board");
+  await expect(board).toBeVisible();
+  const close = page.getByRole("button", { name: "Close dialog", exact: true });
+  // click() alone scrolls a missing exit back into view.
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await board.evaluate((node) => node.scrollIntoView({ block: "end" }));
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await expect(board).toBeInViewport();
   await fitsWidth(page);
   await page.screenshot({
     path: info.outputPath("private-turn-coaching.png"),
@@ -145,7 +152,13 @@ test("guest privately compares the original turn with distinct medals; reload lo
   );
   expect(stored.some((t) => t.includes("CATEIRS"))).toBe(false);
   // Clearing a medal selection by editing the rack returns to the actual play.
+  await page.getByRole("button", { name: "Edit rack", exact: true }).click();
+  await expect(rack).toBeFocused();
+  await expect(rack).toHaveValue("CATEIRS");
   await rack.fill("CAT");
+  await expect(
+    page.getByRole("button", { name: "Review this turn", exact: true }),
+  ).toBeEnabled();
   await expect(
     page.getByRole("button", { name: /^Actual play/ }),
   ).toHaveAttribute("aria-pressed", "true");

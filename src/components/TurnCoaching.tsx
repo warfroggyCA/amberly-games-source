@@ -253,6 +253,7 @@ function PrivateCoaching({
       setError(e instanceof Error ? e.message : "Check the rack.");
     }
   }
+  const rackField = useRef<HTMLInputElement>(null);
   const actualChoice = useRef<HTMLButtonElement>(null);
   const reviewError = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -286,6 +287,7 @@ function PrivateCoaching({
       {open && (
         <Modal
           title="Private turn coaching"
+          className="review-dialog"
           wide
           onClose={() => {
             cancel();
@@ -515,6 +517,7 @@ function PrivateCoaching({
                         autoComplete="off"
                         spellCheck={false}
                         maxLength={14}
+                        ref={rackField}
                         value={reviewInput}
                         onChange={(e) => {
                           cancel();
@@ -531,13 +534,26 @@ function PrivateCoaching({
                       Use ? for a physical blank. Exclude newly drawn tiles.
                       Results are based on the rack you entered.
                     </p>
-                    <button
-                      className="button primary"
-                      disabled={busy}
-                      onClick={() => void review()}
-                    >
-                      Review this turn
-                    </button>
+                    {answer?.status === "complete" ? (
+                      <button
+                        className="button light"
+                        onClick={() => {
+                          const field = rackField.current;
+                          field?.focus();
+                          field?.scrollIntoView({ block: "center" });
+                        }}
+                      >
+                        Edit rack
+                      </button>
+                    ) : (
+                      <button
+                        className="button primary"
+                        disabled={busy}
+                        onClick={() => void review()}
+                      >
+                        Review this turn
+                      </button>
+                    )}
                     {busy && (
                       <button className="button light" onClick={cancel}>
                         Cancel analysis

@@ -56,6 +56,9 @@ test("profile progress keeps its denominators across pages and explains assistan
     .getByRole("button", { name: "My practice history", exact: true })
     .click();
   const progress = page.getByRole("region", { name: "Profile progress" });
+  await expect(page.getByText("No saved practice yet.")).toBeInViewport();
+  await progress.getByText("See my progress", { exact: true }).click();
+  await expect(progress.getByRole("progressbar")).toBeVisible();
   await expect(progress).toContainText("3 of 4 valid");
   await expect(progress).toContainText("73% of maximum");
   await expect(progress).toContainText(
@@ -79,5 +82,9 @@ test("profile progress keeps its denominators across pages and explains assistan
     page.getByRole("button", { name: "Older practice", exact: true }),
   ).toHaveCount(0);
   await expect(progress).toContainText("3 of 4 valid");
+  await expect(
+    progress.getByText("See my progress", { exact: true }),
+  ).toBeInViewport();
+  await progress.getByText("See my progress", { exact: true }).click();
   await expect(progress.getByRole("progressbar")).toHaveAttribute("max", "4");
 });

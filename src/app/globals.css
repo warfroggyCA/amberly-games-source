@@ -2151,3 +2151,48 @@ summary:focus-visible {
     mix-blend-mode: normal;
   }
 }
+
+/* Long reviews keep the dialog title and exit in sight while the content scrolls. */
+.modal.review-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: clamp(12px, 2vw, 21px);
+}
+.review-dialog > .modal-heading {
+  flex: none;
+  gap: 10px;
+  padding: 0 6px 8px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--line);
+}
+.review-dialog > .modal-heading h2 {
+  font-size: clamp(20px, 5vw, 27px);
+  line-height: 1.12;
+}
+.review-dialog > .modal-heading .icon-button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.review-dialog > :is(.turn-coaching, .practice-history-view) {
+  min-height: 0;
+  min-width: 0;
+  padding: 12px 7px 8px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scroll-padding: 7px;
+}
+@media (max-height: 520px) {
+  .modal.review-dialog[open] {
+    max-height: calc(100dvh - 16px);
+    padding-block: 7px;
+  }
+  .review-dialog > .modal-heading {
+    padding-bottom: 5px;
+  }
+  .review-dialog > .modal-heading h2 {
+    font-size: 20px;
+  }
+}

@@ -1,5 +1,7 @@
 .turn-coaching {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   gap: 1rem;
   max-width: 100%;
 }

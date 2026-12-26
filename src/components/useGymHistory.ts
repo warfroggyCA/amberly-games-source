@@ -471,11 +471,22 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
           deny(owner);
           return;
         }
-        updateRead({ kind: "list", owner, page: result });
+        updateRead({
+          kind: "list",
+          owner,
+          page: result,
+          cursor: target.cursor,
+          returnTo: target.returnTo,
+        });
       } else {
         if (!validHistoryDetail(result, target.id))
           throw historyServiceFailure();
-        updateRead({ kind: "detail", owner, detail: result });
+        // Remember the page we came from, never an old copy of its private data.
+        const cursor =
+          retained && sameGymOwner(retained.owner, owner)
+            ? retained.cursor
+            : undefined;
+        updateRead({ kind: "detail", owner, detail: result, cursor });
       }
     } catch (e) {
       if (!isCurrent()) return;
@@ -517,7 +528,8 @@ export function useGymHistory(enabled: boolean, referenceWords: string[] = []) {
     status,
     start,
     record,
-    history: (cursor?: string) => navigate({ kind: "list", cursor }),
+    history: (cursor?: string, returnTo?: string) =>
+      navigate({ kind: "list", cursor, returnTo }),
     review: (id: string) => navigate({ kind: "detail", id }),
     syncNeedsRetry: enabled && !denied && syncNeedsRetry,
     // Drain local writes before navigation. Network delivery can resume later.

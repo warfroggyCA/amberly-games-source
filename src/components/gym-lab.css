@@ -1580,3 +1580,94 @@
     --comparison-fill: #40304f;
   }
 }
+
+.practice-history-view > section > :last-child {
+  margin-bottom: 0;
+}
+.practice-history-view .gym-header-actions + p {
+  margin-top: 16px;
+  font-size: 0.925rem;
+  line-height: 1.5;
+}
+.practice-history-view .gym-progress {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 8px;
+}
+.practice-history-view .gym-progress-stats {
+  gap: 8px 16px;
+  justify-content: space-between;
+  margin: 4px 0;
+}
+.practice-history-view .gym-progress-stats dt {
+  font-size: 0.84rem;
+}
+.practice-history-view .gym-progress-stats dd {
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.practice-history-view .gym-progress summary {
+  cursor: pointer;
+  min-height: 44px;
+  color: var(--forest);
+}
+.gym-history-title {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px 0;
+}
+.gym-history-title h3 {
+  margin: 0;
+}
+.gym-history-title .text-button {
+  min-height: 44px;
+  font-size: 1rem;
+  text-decoration: underline;
+}
+.gym-history-sessions {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+  display: grid;
+  gap: 12px;
+}
+.gym-session {
+  display: flex;
+  width: 100%;
+  padding: 12px;
+  text-align: left;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  justify-content: space-between;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.94rem;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--theme-surface, var(--paper));
+}
+.gym-session > span:first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.gym-session strong {
+  font-size: 1rem;
+}
+.gym-session-action {
+  color: var(--forest);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.gym-session:hover {
+  border-color: var(--forest);
+}
+.practice-history-view .gym-header-actions .button {
+  font-size: 1rem;
+}
