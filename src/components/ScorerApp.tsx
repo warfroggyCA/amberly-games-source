@@ -854,6 +854,7 @@ export function ScorerApp({
           <TurnClock
             game={game}
             disabled={busy || running || readOnly || !!draftWrite.active}
+            ready={freshGame && !readOnly}
             onStart={freshGame || readOnly ? undefined : startClock}
           />
           {!game.assistance && !game.pendingEnd && (

@@ -480,16 +480,33 @@ test("automatic and deliberate placement choices survive draft reload and timer 
 test("a second tap on Skip cannot spend either player's turn and the last pass still reaches counts", async ({
   page,
 }) => {
-  await startGame(page);
+  await startGame(page, false);
   const skip = page.getByRole("button", { name: "Skip turn", exact: true });
   const box = await skip.boundingBox();
   if (!box) throw Error("Skip not reachable");
   const x = box.x + box.width / 2,
     y = box.y + box.height / 2;
-  await page.mouse.click(x, y);
-  await page.mouse.click(x, y);
+  await expect(page.getByLabel("Current turn elapsed time")).toHaveCount(0);
+  // Aim before Begin. The saved start must not slide Exchange under a finger.
+  await page.getByRole("button", { name: "Begin play", exact: true }).click();
+  await expect(page.getByLabel("Current turn elapsed time")).toBeVisible();
+  await expect(skip).toBeEnabled();
+  expect(
+    await skip.evaluate(
+      (button, { x, y }) => button.contains(document.elementFromPoint(x, y)),
+      { x, y },
+    ),
+  ).toBe(true);
+  const tap = () =>
+    test.info().project.use.hasTouch
+      ? page.touchscreen.tap(x, y)
+      : page.mouse.click(x, y);
+  await tap();
+  await tap();
   const question = page.getByRole("dialog", { name: "Skip Ada’s turn?" });
-  if (await question.isVisible()) await page.keyboard.press("Escape");
+  await expect(question).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(question).toBeHidden();
   await expect(
     page.getByLabel("Ada, 0 points, current player", { exact: true }),
   ).toBeVisible();

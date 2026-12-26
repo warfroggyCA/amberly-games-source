@@ -147,6 +147,14 @@ export function createAuthContext(request: Request): AuthContext | null {
     run,
     async requireUser() {
       const { data, error } = await run(() => client.auth.getUser());
+      // Supabase wraps a cancelled fetch as status 0. Only a disconnected
+      // client gets 499. Network failures and our own deadline remain 503.
+      if (
+        error?.status === 0 &&
+        request.signal.aborted &&
+        !controller.signal.aborted
+      )
+        throw new HttpError(499, "The request was cancelled.");
       if (error && ![400, 401, 403].includes(error.status ?? 0)) {
         throw new HttpError(503, "Sign-in could not be checked. Please retry.");
       }

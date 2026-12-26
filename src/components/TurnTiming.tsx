@@ -104,8 +104,10 @@ export function TurnClock({
   game,
   disabled,
   onStart,
+  ready = false,
 }: {
   game: TimedGame & Pick<GameState, "status" | "turns">;
+  ready?: boolean;
   disabled?: boolean;
   onStart?: () => void;
 }) {
@@ -137,6 +139,15 @@ export function TurnClock({
     >
       Start timing
     </button>
+  ) : ready ? (
+    // Keep the first turn's controls in place as Begin play resolves.
+    <span className="turn-clock">
+      <span aria-hidden="true">
+        {formatDuration(0)}
+        <span className="clock-context"> · this turn</span>
+      </span>
+      <span className="sr-only">Timer not started</span>
+    </span>
   ) : (
     <span className="turn-clock">Timer not started</span>
   );
