@@ -1,4 +1,5 @@
 "use client";
+import { unitLabel } from "../../lib/score-labels";
 import { playerDisplayName } from "../../lib/player-profile";
 import { useRef, useState } from "react";
 import {
@@ -13,14 +14,9 @@ import {
   DEFAULT_CROKINOLE_SETTINGS,
   type CrokinoleDefaults,
 } from "../../domain/crokinole-defaults";
+import { SCORING_LABELS } from "../../lib/crokinole-labels";
 import { CrokinoleRules } from "./CrokinoleRules";
 import { Disc } from "./Disc";
-export const SCORING_LABELS: Record<CrokinoleScoringMode, string> = {
-  net_winner_only: "Net score — winner only",
-  cumulative_round_totals: "Cumulative Round Totals",
-  traditional_differential: "Traditional Difference",
-  nca_match_points: "NCA-style Match Points",
-};
 export function CrokinoleSetup({
   familyId,
   players,
@@ -363,7 +359,9 @@ export function CrokinoleSetup({
       <details className="crokinole-options">
         <summary>
           Game options · {SCORING_LABELS[mode]} ·{" "}
-          {endType === "target" ? `first to ${length}` : `${length} rounds`}
+          {endType === "target"
+            ? `first to ${length}`
+            : `${length} ${unitLabel(Number(length), "round")}`}
         </summary>
         <div className="crokinole-fields">
           {

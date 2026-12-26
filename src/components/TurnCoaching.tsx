@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel } from "../lib/score-labels";
 import { useEffect, useRef, useState } from "react";
 import type { GameState } from "../domain/game";
 import {
@@ -345,7 +346,7 @@ function PrivateCoaching({
                         const rack = parsePrivateRack(currentInput);
                         if (expected === undefined || rack.length !== expected)
                           throw Error(
-                            `Enter the current ${expected ?? "known"} tiles. Use ? for a blank.`,
+                            `Enter the current ${expected == null ? "known tiles" : countLabel(expected, "tile")}. Use ? for a blank.`,
                           );
                         validateRackSupply(
                           game.board,
@@ -415,7 +416,7 @@ function PrivateCoaching({
                               ];
                               if (rack.length !== expected)
                                 throw Error(
-                                  `The completed rack must contain ${expected} tiles.`,
+                                  `The completed rack must contain ${countLabel(expected, "tile")}.`,
                                 );
                               validateRackSupply(
                                 game.board,
@@ -452,7 +453,7 @@ function PrivateCoaching({
                         {t.type === "play"
                           ? t.words.map((w) => w.word).join(" + ")
                           : t.type}{" "}
-                        · {t.score} points
+                        · {pointsLabel(t.score)}
                       </option>
                     ))}
                   </select>
@@ -508,8 +509,8 @@ function PrivateCoaching({
                         : "Uses the dictionary recorded for this turn."}
                     </p>
                     <label className="field">
-                      Full rack before this turn ({validPosition.rackCount}{" "}
-                      tiles)
+                      Full rack before this turn (
+                      {countLabel(validPosition.rackCount, "tile")})
                       <input
                         autoComplete="off"
                         spellCheck={false}
@@ -554,7 +555,7 @@ function PrivateCoaching({
                         onClick={() => setChoice(-1)}
                       >
                         Actual {validPosition.turn.type} ·{" "}
-                        {validPosition.turn.score} points
+                        {pointsLabel(validPosition.turn.score)}
                       </button>
                       {answer?.status === "complete" &&
                         answer.best.map((move, i) => (
@@ -564,8 +565,8 @@ function PrivateCoaching({
                             aria-pressed={choice === i}
                             onClick={() => setChoice(i)}
                           >
-                            {scoreMedal(move.score, answer)} · {move.score}{" "}
-                            points
+                            {scoreMedal(move.score, answer)} ·{" "}
+                            {pointsLabel(move.score)}
                             {answer.histogram[i]?.count > 1 && (
                               <small>
                                 {answer.histogram[i].count} tied placements
@@ -580,7 +581,7 @@ function PrivateCoaching({
                         <p>
                           {validPosition.turn.score === answer.best[0]?.score
                             ? "Your recorded move matched the highest placement score."
-                            : `Highest placement ${answer.best[0].score} points · Recorded play ${validPosition.turn.score} points`}
+                            : `Highest placement ${pointsLabel(answer.best[0].score)} · Recorded play ${pointsLabel(validPosition.turn.score)}`}
                         </p>
                       )}
                     {selectedMove && (
@@ -600,7 +601,7 @@ function PrivateCoaching({
                     {answer && (
                       <p role="status">
                         {answer.status === "complete"
-                          ? `${answer.totalMoves} legal placements checked. ${answer.best.length ? "Each medal shows one example at that score. Tied plays share a medal." : "No legal placement found."}`
+                          ? `${countLabel(answer.totalMoves, "legal placement")} checked. ${answer.best.length ? "Each medal shows one example at that score. Tied plays share a medal." : "No legal placement found."}`
                           : answer.message}
                       </p>
                     )}

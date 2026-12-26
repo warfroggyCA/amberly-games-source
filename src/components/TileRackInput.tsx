@@ -1,4 +1,5 @@
 "use client";
+import { countLabel } from "../lib/score-labels";
 import { useId, useRef, useState } from "react";
 import { LETTER_VALUES } from "../domain/board";
 import type { Letter } from "../domain/types";
@@ -43,7 +44,7 @@ export function TileRackInput({
       <label htmlFor={inputId}>
         {label}
         <small>
-          {tiles.length} / {maxTiles} tiles
+          {tiles.length} / {countLabel(slotCount, "tile")}
         </small>
       </label>
       <div className="physical-rack" aria-label={`${label} tile rack`}>

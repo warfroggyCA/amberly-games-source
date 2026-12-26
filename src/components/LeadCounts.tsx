@@ -1,3 +1,4 @@
+import { countLabel } from "../lib/score-labels";
 import { useMemo } from "react";
 import type { GameState } from "../domain/game";
 import { deriveLeadCounts, type LeadSpell } from "../domain/lead-counts";
@@ -23,7 +24,9 @@ export function LeadCounts({ game }: { game: GameState }) {
           <p>Lead counts unavailable. {counts.reason}</p>
         ) : (
           <>
-            <h2>Completed game · {counts.completedTurns} turns</h2>
+            <h2>
+              Completed game · {countLabel(counts.completedTurns, "turn")}
+            </h2>
             <p>Complete corrected record · independent of replay position.</p>
             {game.assistance && <p>Recorded assisted turns are included.</p>}
             {counts.finalLeadChanged && (
@@ -59,7 +62,7 @@ export function LeadCounts({ game }: { game: GameState }) {
                     <dd>
                       {player.longest === null
                         ? "—"
-                        : `${player.longest} ${player.longest === 1 ? "turn" : "turns"}`}
+                        : countLabel(player.longest, "turn")}
                     </dd>
                   </div>
                   <div>
@@ -67,7 +70,7 @@ export function LeadCounts({ game }: { game: GameState }) {
                     <dd>
                       {player.average === null
                         ? "—"
-                        : `${Number(player.average.toFixed(1))} ${Number(player.average.toFixed(1)) === 1 ? "turn" : "turns"}`}
+                        : countLabel(Number(player.average.toFixed(1)), "turn")}
                     </dd>
                   </div>
                 </dl>
@@ -80,7 +83,7 @@ export function LeadCounts({ game }: { game: GameState }) {
                         {spell.firstTurn === spell.lastTurn
                           ? `Turn ${spell.firstTurn}`
                           : `Turns ${spell.firstTurn}–${spell.lastTurn}`}
-                        {` · ${spell.turns} ${spell.turns === 1 ? "turn" : "turns"} · ${endings[spell.endedBy]}`}
+                        {` · ${countLabel(spell.turns, "turn")} · ${endings[spell.endedBy]}`}
                       </li>
                     ))}
                   </ol>

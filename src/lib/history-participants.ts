@@ -1,3 +1,4 @@
+import { pointsLabel } from "./score-labels";
 import { playerDisplayName, type PlayerProfileFields } from "./player-profile";
 
 export type HistoryParticipant = {
@@ -59,7 +60,7 @@ export function historyLabel(
   const scores = totals
     ? sides
         .filter((side) => Number.isFinite(totals[side.id]))
-        .map((side) => `${side.name}: ${totals[side.id]} points`)
+        .map((side) => `${side.name}: ${pointsLabel(totals[side.id])}`)
         .join("; ")
     : "";
   return [

@@ -1,5 +1,5 @@
 "use client";
-import { pointsLabel } from "../lib/score-labels";
+import { countLabel, pointsLabel } from "../lib/score-labels";
 import { PlayerElapsedTime } from "./TurnTiming";
 import {
   readDirectionPreference,
@@ -831,7 +831,7 @@ export function BoardEditor({
                 <span
                   key={p.id}
                   className={p.id === game.currentPlayerId ? "playing" : ""}
-                  aria-label={`${p.name}, ${game.scores[p.id]} points${leaders.includes(p.id) ? `, ${leaderLabel}` : ""}`}
+                  aria-label={`${p.name}, ${pointsLabel(game.scores[p.id])}${leaders.includes(p.id) ? `, ${leaderLabel}` : ""}`}
                 >
                   {leaders.includes(p.id) && (
                     <CrownIcon className="entry-leader-crown" />
@@ -942,7 +942,7 @@ export function BoardEditor({
                     </small>
                   )}
                   <small className="board-seat-rack">
-                    {game.expectedRackCounts[p.id]} tiles
+                    {countLabel(game.expectedRackCounts[p.id], "tile")}
                     <span className="rack-suffix"> left</span>
                   </small>
                   <small
@@ -1156,7 +1156,7 @@ export function BoardEditor({
               className={`tile-score-bubble ${preview?.ok ? "" : "needs-check"} ${exhaustedTile ? "tile-inventory-bubble" : ""}`}
               aria-label={
                 shortageLabel ??
-                `${potentialScore ?? "Unknown"} potential points${preview?.ok ? ", valid turn" : ", turn not yet valid"}`
+                `${potentialScore == null ? "Unknown potential points" : countLabel(potentialScore, "potential point")}${preview?.ok ? ", valid turn" : ", turn not yet valid"}`
               }
               role="status"
               aria-live="polite"
@@ -1421,7 +1421,7 @@ export function BoardEditor({
                     <h2>{player.name}’s turn</h2>
                     <span className="muted">
                       {preview?.ok
-                        ? `${preview.words.map((w) => w.word).join(" + ")} · ${preview.newTileCount} new tiles`
+                        ? `${preview.words.map((w) => w.word).join(" + ")} · ${countLabel(preview.newTileCount, "new tile")}`
                         : "Your letters are kept until you record the turn."}
                     </span>
                   </div>
@@ -1682,7 +1682,9 @@ export function BoardEditor({
               disabled={locked || recording}
               onClick={() => void recordTurn()}
             >
-              {recording ? "Recording…" : `Record ${preview.score} points`}
+              {recording
+                ? "Recording…"
+                : `Record ${pointsLabel(preview.score)}`}
             </button>
           </div>
         </Modal>

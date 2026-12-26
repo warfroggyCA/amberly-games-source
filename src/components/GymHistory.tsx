@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel, unitLabel } from "../lib/score-labels";
 import {
   retainedHistory,
   type GymReadState,
@@ -12,6 +13,7 @@ import type {
 function Progress({ progress }: { progress: GymProgress }) {
   const eligible = progress.eligibleFirstAttempts;
   const valid = progress.eligibleValidFirstAttempts;
+  const unchecked = progress.sessions - progress.firstAttempts;
   return (
     <section className="gym-progress" aria-label="Profile progress">
       <h2>Your practice progress</h2>
@@ -37,8 +39,8 @@ function Progress({ progress }: { progress: GymProgress }) {
             <strong>
               {Math.round(progress.score.averagePercentage ?? 0)}% of maximum
             </strong>{" "}
-            on average across {progress.score.ratedFirstMoves} rated first
-            moves.
+            on average across{" "}
+            {countLabel(progress.score.ratedFirstMoves, "rated first move")}.
           </p>
           <p>
             {progress.score.maximumFirstMoves} of{" "}
@@ -85,21 +87,23 @@ function Progress({ progress }: { progress: GymProgress }) {
         <summary>What counts in these results?</summary>
         <ul>
           <li>
-            {progress.validFirstAttempts} of {progress.firstAttempts} first
-            moves were valid overall, including assisted and repeated practice.
+            {progress.validFirstAttempts} of{" "}
+            {countLabel(progress.firstAttempts, "first move")}{" "}
+            {unitLabel(progress.firstAttempts, "was", "were")} valid overall,
+            including assisted and repeated practice.
           </li>
           <li>
-            {progress.assistedFirstAttempts} first moves had recorded
-            assistance.
+            {countLabel(progress.assistedFirstAttempts, "first move")} had
+            recorded assistance.
           </li>
           <li>
-            {progress.repeatedSessions} repeated-board sessions and{" "}
-            {progress.resumedSessions} resumed sessions are excluded from the
-            no-help figure. These groups may overlap.
+            {countLabel(progress.repeatedSessions, "repeated-board session")}{" "}
+            and {countLabel(progress.resumedSessions, "resumed session")} are
+            excluded from the no-help figure. These groups may overlap.
           </li>
           <li>
-            {progress.sessions - progress.firstAttempts} sessions have no
-            checked move yet.
+            {countLabel(unchecked, "session")}{" "}
+            {unitLabel(unchecked, "has", "have")} no checked move yet.
           </li>
         </ul>
         <p>
@@ -177,7 +181,9 @@ function HistoryContent({
                   <strong>{e.firstAttempt ? "First attempt" : "Retry"}</strong>{" "}
                   ·{" "}
                   {e.valid
-                    ? `${e.verifiedPoints} points (verified)`
+                    ? e.verifiedPoints == null
+                      ? "Score unavailable"
+                      : `${pointsLabel(e.verifiedPoints)} (verified)`
                     : `Invalid move: ${e.reason}`}{" "}
                   · {e.assisted ? "Assisted" : "No recorded help"}
                   {!!e.referenceWords?.length && (
@@ -213,8 +219,8 @@ function HistoryContent({
                   {e.payload.replyPoints.toFixed(1)} /{" "}
                   {e.payload.alternativeReplyPoints.toFixed(1)} points.{" "}
                   <small>
-                    {e.payload.policy} · {e.payload.samples} samples · Browser
-                    estimate
+                    {e.payload.policy} ·{" "}
+                    {countLabel(e.payload.samples, "sample")} · Browser estimate
                   </small>
                 </>
               ) : e.payload.type === "hint" ? (
@@ -264,13 +270,13 @@ function HistoryContent({
 
                 onClick={() => onReview(s.id)}
               >
-                {new Date(s.createdAt).toLocaleString()} · {s.attempts} attempt
-                {s.attempts === 1 ? "" : "s"}
+                {new Date(s.createdAt).toLocaleString()} ·{" "}
+                {countLabel(s.attempts, "attempt")}
               </button>
               <p>
                 {s.firstPoints === null
                   ? "No valid first-attempt score"
-                  : `First attempt: ${s.firstPoints} points`}{" "}
+                  : `First attempt: ${pointsLabel(s.firstPoints)}`}{" "}
                 · {s.assisted ? "Assisted / viewed" : "No recorded help"}
                 {s.replay ? " · Repeated board" : ""}
               </p>

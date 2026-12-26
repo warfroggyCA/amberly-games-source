@@ -1,4 +1,5 @@
 "use client";
+import { countLabel } from "../lib/score-labels";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { GameState } from "../domain/game";
 import type { SharedScorerStore } from "../lib/shared-store";
@@ -178,7 +179,7 @@ export function DeletePracticeGame({
           </p>
           <strong>{game.players.map((p) => p.name).join(" · ")}</strong>
           <p>
-            {game.turns.length} turns ·{" "}
+            {countLabel(game.turns.length, "turn")} ·{" "}
             {new Date(game.definition.createdAt).toLocaleDateString()}
           </p>
           <p className="muted">Game ID: {game.id}</p>

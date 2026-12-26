@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel } from "../lib/score-labels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Puzzle } from "../domain/gym/model";
 import type { ScoredMove } from "../domain/solver";
@@ -58,9 +59,9 @@ function Choices({
               onClick={() => choose(move)}
             >
               <strong>
-                <MoveName move={move} /> · {move.score} points
+                <MoveName move={move} /> · {pointsLabel(move.score)}
               </strong>{" "}
-              · {move.newTileCount} rack tiles
+              · {countLabel(move.newTileCount, "rack tile")}
               <Crosswords move={move} />
               <span>
                 {move.words
@@ -317,7 +318,7 @@ export function GymMoves({
       {selected && (
         <div className="gym-selected-move">
           <p>
-            <strong>Preview: {selected.score} points</strong> ·{" "}
+            <strong>Preview: {pointsLabel(selected.score)}</strong> ·{" "}
             <MoveName move={selected} />
             <Crosswords move={selected} />
           </p>
@@ -362,10 +363,11 @@ export function GymMoves({
               <strong>
                 <MoveName move={group.placements[0]} />
               </strong>{" "}
-              · {group.placements[0].score} points
+              · {pointsLabel(group.placements[0].score)}
               <Crosswords move={group.placements[0]} />
               <span>
-                {group.placements[0].newTileCount} rack tiles · Tap to preview
+                {countLabel(group.placements[0].newTileCount, "rack tile")} ·
+                Tap to preview
               </span>
             </button>
             {group.placements.length > 1 && (

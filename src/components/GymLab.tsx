@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel, unitLabel } from "../lib/score-labels";
 import { useUsageTracking } from "../lib/use-usage-tracking";
 import { GymStrategyProgress } from "./GymStrategyFeedback";
 import {
@@ -1213,7 +1214,7 @@ export function GymLab({
           : best.placements.some((p) => premiumAt(p.row, p.col))
             ? "Look for a move that reaches a premium square."
             : "Look for a way to build on the letters already on the board.",
-        `One highest-scoring move uses ${best.newTileCount} rack tiles.`,
+        `One highest-scoring move uses ${countLabel(best.newTileCount, "rack tile")}.`,
         `One highest-scoring move places a tile at ${hintCoordinate}.`,
       ]
     : [];
@@ -1471,7 +1472,10 @@ export function GymLab({
                         : "Another option"}
                     </span>
                   ) : (
-                    <>Opponent · {ready.puzzle.position.opponentCount} tiles</>
+                    <>
+                      Opponent ·{" "}
+                      {countLabel(ready.puzzle.position.opponentCount, "tile")}
+                    </>
                   )}
                 </div>
                 <p id="gym-board-keyboard-help" className="gym-keyboard-help">
@@ -2045,7 +2049,8 @@ export function GymLab({
                         ref={scoreRef}
                         tabIndex={-1}
                       >
-                        <strong>{grade.points}</strong> points
+                        <strong>{grade.points}</strong>{" "}
+                        {unitLabel(grade.points, "point")}
                         <br />
                         <span>
                           {grade.rank === 1
@@ -2067,10 +2072,10 @@ export function GymLab({
                           min={0}
                           max={ready.answer.maximum}
                           value={grade.points}
-                          aria-valuetext={`${grade.points} out of ${ready.answer.maximum} points`}
+                          aria-valuetext={`${grade.points} out of ${pointsLabel(ready.answer.maximum)}`}
                         />
                         <span>
-                          {grade.points} / {ready.answer.maximum} points
+                          {grade.points} / {pointsLabel(ready.answer.maximum)}
                         </span>
                       </div>
                     )}
@@ -2084,7 +2089,7 @@ export function GymLab({
                           : !live.result
                             ? "Live validation unavailable. Use Check move to retry."
                             : live.result.ok
-                              ? `Valid move: ${live.result.words.map((word) => word.word).join(" + ")} — ${live.result.score} points.`
+                              ? `Valid move: ${live.result.words.map((word) => word.word).join(" + ")} — ${pointsLabel(live.result.score)}.`
                               : `${placementInvalid ? "Invalid placement" : "Not valid yet"}: ${live.result.error.message}${placementInvalid ? " Adjust the outlined tiles; green letters still mean valid words." : ""}`}
                       </p>
                     )}
@@ -2119,9 +2124,9 @@ export function GymLab({
                           · {Math.round(strength.percentage)}%
                         </summary>
                         <p>
-                          {live.result?.ok ? live.result.score : 0} points ·{" "}
-                          {strength.tied ? "tied " : ""}#{strength.rank} of{" "}
-                          {strength.total} legal placements ·{" "}
+                          {pointsLabel(live.result?.ok ? live.result.score : 0)}{" "}
+                          · {strength.tied ? "tied " : ""}#{strength.rank} of{" "}
+                          {countLabel(strength.total, "legal placement")} ·{" "}
                           {Math.round(strength.percentage)}% of maximum.
                         </p>
                         <p>
@@ -2153,7 +2158,7 @@ export function GymLab({
                                 /^./,
                                 (letter) => letter.toUpperCase(),
                               )}{" "}
-                              · Option {index + 1} · {move.score} points
+                              · Option {index + 1} · {pointsLabel(move.score)}
                               {index > 0 &&
                               move.score === ready.answer.best[index - 1].score
                                 ? " (tied)"
@@ -2162,7 +2167,8 @@ export function GymLab({
                           ))}
                         </div>
                         <p className="gym-score">
-                          <strong>{solution.score}</strong> points
+                          <strong>{solution.score}</strong>{" "}
+                          {unitLabel(solution.score, "point")}
                         </p>
                         <p>
                           {solution.words
@@ -2171,8 +2177,15 @@ export function GymLab({
                           {solution.bingo ? ` + ${solution.bingo} bonus` : ""}
                         </p>
                         <p>
-                          {ready.answer.maximumCount} maximum-scoring placements
-                          · {ready.answer.totalMoves} legal placements
+                          {countLabel(
+                            ready.answer.maximumCount,
+                            "maximum-scoring placement",
+                          )}
+                          ·{" "}
+                          {countLabel(
+                            ready.answer.totalMoves,
+                            "legal placement",
+                          )}
                         </p>
                         <p>
                           Highlighted tiles show option {solutionIndex + 1}.

@@ -439,3 +439,104 @@ test("coaching stays compact beside the replay heading and pauses the full-size 
   });
   expect(fixture.writes).toEqual([]);
 });
+
+test("replay holds the selected step while the viewer studies the scores", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const fixture = await setup(page, replayFixture({ coaching: true }));
+  const slider = page.locator('input[aria-label="Replay position"]');
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  const scores = page.getByRole("button", { name: /^Scores\./ });
+  await scores.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  const before = await slider.inputValue();
+  await expect(page.getByRole("dialog")).toContainText("Up next");
+  await expect(page.getByRole("dialog")).not.toContainText("Playing now");
+  await page.clock.runFor(3800);
+  await expect(slider).toHaveValue(before, { timeout: 800 });
+  await page.keyboard.press("Escape");
+  await expect(scores).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toBeVisible();
+  expect(fixture.writes).toEqual([]);
+});
+
+test("opening or finishing a replay keeps the board and playback together", async ({
+  page,
+}, info) => {
+  const fixture = await setup(
+    page,
+    replayFixture({ coaching: true, wordBuddy: true }),
+  );
+  const slider = page.getByRole("slider", { name: "Replay position" });
+  const grid = page.locator(".game-replay .board-grid");
+  const check = async () => {
+    const rect = await grid.boundingBox();
+    const controls = await page
+      .getByRole("region", { name: "Replay controls" })
+      .boundingBox();
+    expect(controls!.y).toBeGreaterThanOrEqual(0);
+    expect(rect!.height).toBeGreaterThanOrEqual(200);
+    expect(rect!.y + rect!.height).toBeLessThanOrEqual(
+      page.viewportSize()!.height + 1,
+    );
+    await fitsWidth(page);
+  };
+  await expect(
+    page.getByRole("heading", { name: "Game replay" }),
+  ).toBeFocused();
+  await expect(page.getByText("Up next", { exact: true })).toBeVisible();
+  await expect(page.getByText("Your turn", { exact: true })).toHaveCount(0);
+  await check();
+  await slider.press("End");
+  await expect(
+    page.getByRole("button", { name: "Replay again" }),
+  ).toBeVisible();
+  await check();
+  const share = page.getByRole("button", { name: "Share result" });
+  await expect(share).toBeInViewport();
+  if (info.project.name === "iphone-webkit") {
+    for (const [width, height] of [
+      [320, 568],
+      [568, 320],
+      [390, 844],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(async () => await page.evaluate(() => innerWidth))
+        .toBe(width);
+      await expect(share).toBeInViewport();
+      await check();
+    }
+  }
+  await page.getByRole("button", { name: "Close replay", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: /^Replay Doug and Erin/ }),
+  ).toBeFocused();
+  expect(fixture.writes).toEqual([]);
+});
+
+test("a private word check in replay holds the frame and returns to the same step", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const fixture = await setup(page, replayFixture({ wordBuddy: true }));
+  const slider = page.locator('input[aria-label="Replay position"]');
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.getByRole("button", { name: "Word Buddy · Check a word" }).click();
+  const dialog = page.getByRole("dialog", { name: "Private word check" });
+  await dialog.getByRole("textbox").fill("CAT");
+  await expect(dialog.getByRole("status")).toContainText(
+    "accepted in this game",
+  );
+  const step = await slider.inputValue();
+  await page.clock.runFor(3400);
+  await expect(slider).toHaveValue(step);
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toBeVisible();
+  expect(fixture.writes).toEqual([]);
+});

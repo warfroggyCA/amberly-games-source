@@ -6,6 +6,10 @@ Replay projects prefixes of the authorized game journal using the domain's exist
 
 Playback uses a steady presentation pace, not the original wall-clock duration. Missing original timing is labelled; rack draws and exchanged letters are not invented or displayed. Pass and exchange are explicit steps, including the recorded exchange count. Missing, inconsistent or gapped journals show Replay unavailable instead of a reconstructed story. Replay is silent and does not mount live scoring controls.
 
+Start with the replay heading and mode. On phones the speed and playback buttons share a row. The timing note and lead counts follow the board. The final step adds Share result beside the viewer tools. Keep the board in view when opening a replay from the bottom of a long list.
+
+Selecting a player, tile, score sheet, bag, coaching, private word check or details holds the current step. Close the tool and choose Play when ready to continue. The highlighted seat shows whose turn it was at that step. Only the live table should invite someone to take a turn.
+
 Pause settles the current recorded frame. Previous and slider seeks settle immediately; Next and Play animate a recorded placement. Seeking, pausing, hiding the page, closing and removal cancel pending playback. Animation callbacks are tied to a playback generation so a previous seek cannot advance the current one. Reduced motion retains the same recorded states and readable score overlay without tile flight.
 
 Validation covers authoritative prefix equality, physical blanks, corrections, undo, exchange/pass, final totals, repeated and backward seeks, invalid journals, no game writes, player perspective, pause/background/close cancellation, restart, automatic playback and silent cues. Browser coverage includes Chromium, iPhone/iPad WebKit and landscape. These are synthetic fixtures and browser emulation, not physical-device or family-game acceptance.

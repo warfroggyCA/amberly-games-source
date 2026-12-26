@@ -1,5 +1,5 @@
 "use client";
-import { pointsLabel, tiebreakLabel } from "../lib/score-labels";
+import { countLabel, pointsLabel, tiebreakLabel } from "../lib/score-labels";
 import { WordBuddy } from "./WordBuddy";
 import { PlayerElapsedTime } from "./TurnTiming";
 import { TurnClock, TimingSummary } from "./TurnTiming";
@@ -56,6 +56,7 @@ export function SpectatorGame({
   assisted?: boolean;
   replayPlayback?: ReturnType<typeof useTurnPlayback> & {
     playbackRate?: number;
+    pause: () => void;
   };
 }) {
   // Viewer perspective rearranges seats only; the shared board stays canonical.
@@ -218,9 +219,50 @@ export function SpectatorGame({
       </button>
     </div>
   );
+  const badge = (
+    <ResultBadge
+      key={replayPlayback ? `${game.id}:${!!game.result}` : game.id}
+      result={
+        game.result?.winnerIds.length
+          ? {
+              gameId: game.id,
+              game: "Scrabble",
+              winners: game.players
+                .filter((p) => game.result!.winnerIds.includes(p.id))
+                .map((p) => ({
+                  name: p.name,
+                  photoDataUrl: profiles.find((profile) => profile.id === p.id)
+                    ?.photoDataUrl,
+                  score: game.result!.scores[p.id],
+                })),
+              note:
+                game.result.reason === "early"
+                  ? "Early finish"
+                  : assisted
+                    ? "Assisted result"
+                    : game.tileSupply
+                      ? "Nonstandard tile set"
+                      : undefined,
+            }
+          : null
+      }
+    />
+  );
   return (
     <section
       ref={stageRef}
+      onClickCapture={
+        replayPlayback &&
+        ((event) => {
+          // Finish an animated arrival and hold the frame until Play is tapped.
+          if (
+            event.target instanceof Element &&
+            event.target.closest("button") &&
+            event.currentTarget.contains(event.target)
+          )
+            replayPlayback.pause();
+        })
+      }
       className="spectator-game board-perspective"
       data-board-perspective={perspective}
       style={
@@ -253,59 +295,39 @@ export function SpectatorGame({
             verifiedWords={game.verifiedWords ?? []}
           />
         )}
+        {replayPlayback && badge}
+        {replayPlayback && tools}
       </div>
       <BingoBanner
         game={game}
         containerRef={stageRef}
         playbackTurn={replayPlayback?.turn}
       />
-      {toolsTarget ? (
-        createPortal(tools, toolsTarget)
-      ) : (
-        <div className="spectator-inline-tools">{tools}</div>
-      )}
-      {game.status === "finalized" && (!game.definition || replayPlayback) && (
+      {!replayPlayback &&
+        (toolsTarget ? (
+          createPortal(tools, toolsTarget)
+        ) : (
+          <div className="spectator-inline-tools">{tools}</div>
+        ))}
+      {game.status === "finalized" && !game.definition && !replayPlayback && (
         <p className="muted">
-          {game.wordBuddy || game.definition?.wordBuddy
-            ? "Word Buddy"
-            : "Classic"}{" "}
-          game
+          {game.wordBuddy ? "Word Buddy" : "Classic"} game
         </p>
       )}
-      <ResultBadge
-        key={replayPlayback ? `${game.id}:${!!game.result}` : game.id}
-        result={
-          game.result?.winnerIds.length
-            ? {
-                gameId: game.id,
-                game: "Scrabble",
-                winners: game.players
-                  .filter((p) => game.result!.winnerIds.includes(p.id))
-                  .map((p) => ({
-                    name: p.name,
-                    photoDataUrl: profiles.find(
-                      (profile) => profile.id === p.id,
-                    )?.photoDataUrl,
-                    score: game.result!.scores[p.id],
-                  })),
-                note:
-                  game.result.reason === "early"
-                    ? "Early finish"
-                    : assisted
-                      ? "Assisted result"
-                      : game.tileSupply
-                        ? "Nonstandard tile set"
-                        : undefined,
-              }
-            : null
-        }
-      />
+      {!replayPlayback && badge}
       <div className="spectator-stage">
         <div className="spectator-table">
           {game.players.map((player) => {
             const isCurrent =
               game.status === "active" &&
               player.id === playback.currentPlayerId;
+            const turnText = replayPlayback
+              ? replayPlayback.turn
+                ? "Played"
+                : "Up next"
+              : player.id === viewerPlayerId
+                ? "Your turn"
+                : "Playing now";
             const isLeader = game.result
               ? winners.includes(player.id)
               : displayTopScore > 0 && displayCrown?.playerId === player.id;
@@ -338,7 +360,7 @@ export function SpectatorGame({
                   type="button"
                   className="spectator-seat-copy"
                   aria-pressed={isSelected}
-                  aria-label={`${player.name}, ${pointsLabel(displayScores[player.id])}${isCurrent ? ", playing now" : ""}${isLeader ? `, ${leaderLabel.toLowerCase()}` : ""}. Highlight their words`}
+                  aria-label={`${player.name}, ${pointsLabel(displayScores[player.id])}${isCurrent ? `, ${replayPlayback ? turnText.toLowerCase() : "playing now"}` : ""}${isLeader ? `, ${leaderLabel.toLowerCase()}` : ""}. Highlight their words`}
                   onClick={() => pickPlayer(player.id)}
                 >
                   <strong className="spectator-seat-name" title={player.name}>
@@ -361,19 +383,17 @@ export function SpectatorGame({
                   )}
                   {player.id === viewerPlayerId && (
                     <small className="viewer-seat-label">
-                      You · seat {player.seat + 1}
+                      {replayPlayback ? "You" : `You · seat ${player.seat + 1}`}
                     </small>
                   )}
                   {!game.result && game.expectedRackCounts && (
                     <small className="board-seat-rack">
-                      {game.expectedRackCounts[player.id]} tiles left
+                      {countLabel(game.expectedRackCounts[player.id], "tile")}{" "}
+                      left
                     </small>
                   )}
                   <small className="spectator-seat-turn" aria-hidden="true">
-                    {isCurrent &&
-                      (player.id === viewerPlayerId
-                        ? "Your turn"
-                        : "Playing now")}
+                    {isCurrent && turnText}
                   </small>
                 </button>
               </div>
@@ -590,7 +610,7 @@ export function SpectatorGame({
               >
                 <strong>{word.word}</strong>
                 <span>
-                  {nameOf(word.playerId)} · {word.score} points
+                  {nameOf(word.playerId)} · {pointsLabel(word.score)}
                 </span>
                 <small>
                   Round {word.round} · {word.turnScore} for the turn
@@ -627,7 +647,9 @@ export function SpectatorGame({
                     <strong>{p.name}</strong>
                     <small>
                       {game.status === "active" && p.id === game.currentPlayerId
-                        ? "Playing now · "
+                        ? replayPlayback
+                          ? "Up next · "
+                          : "Playing now · "
                         : ""}
                       {winners.includes(p.id) && `${winnerLabel} · `}Show words
                     </small>
@@ -709,7 +731,7 @@ export function SpectatorGame({
                   {turn.words
                     .map((w) => `${w.word} (${w.score})`)
                     .join(" + ") || turn.type}{" "}
-                  — {turn.score} points
+                  — {pointsLabel(turn.score)}
                   {turn.source === "assisted" ? " · Assisted" : ""}
                 </li>
               ))}

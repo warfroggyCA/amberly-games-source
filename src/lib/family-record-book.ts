@@ -1,3 +1,5 @@
+import { SCORING_LABELS, FORMAT_LABELS } from "./crokinole-labels";
+import { countLabel } from "./score-labels";
 import type { GameState } from "../domain/game";
 import {
   competitiveResultEligible,
@@ -83,7 +85,7 @@ export function recordBookGames(
           g.lexicon.edition,
           g.players.length,
         ]),
-        context: `${g.players.length} players · ${g.lexicon.id === "amberly-family-v1-2121ea84c411" ? "Amberly reference v1" : g.lexicon.edition} · ${g.version.replace("family-v", "Family rules ")}`,
+        context: `${countLabel(g.players.length, "player")} · ${g.lexicon.id === "amberly-family-v1-2121ea84c411" ? "Amberly reference v1" : g.lexicon.edition} · ${g.version.replace("family-v", "Family rules ")}`,
         source: g,
       })),
     ...[...discs.values()]
@@ -116,7 +118,7 @@ export function recordBookGames(
           g.definition.endCondition,
           g.definition.participants.length,
         ]),
-        context: `${g.definition.format.replaceAll("_", " ")} · ${g.definition.scoringMode.replaceAll("_", " ")} · ${g.definition.endCondition.type === "target" ? `first to ${g.definition.endCondition.target}` : `${g.definition.endCondition.rounds} rounds`}`,
+        context: `${FORMAT_LABELS[g.definition.format]} · ${SCORING_LABELS[g.definition.scoringMode]} · ${g.definition.endCondition.type === "target" ? `first to ${g.definition.endCondition.target}` : countLabel(g.definition.endCondition.rounds, "round")}`,
       })),
   ].sort(
     (a, b) =>

@@ -33,6 +33,11 @@ export function GameReplay({
   onClose: () => void;
 }) {
   const [record] = useState(game);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+    heading.current?.focus({ preventScroll: true });
+  }, []);
   const [speed, setSpeed] = useState(1);
   const rate = useRef(speed);
   const paceClock = useRef<PlaybackClock | null>(null);
@@ -64,17 +69,21 @@ export function GameReplay({
     position.arrival && event?.turn?.type === "play"
       ? (frame?.turns.find((turn) => turn.id === event.turn!.id) ?? null)
       : null;
-  const pause = useCallback(
-    () =>
-      setPosition((current) => ({
-        ...current,
-        playing: false,
-        arrival: false,
-        scored: true,
-        epoch: current.epoch + 1,
-      })),
-    [],
-  );
+  const pause = useCallback(() => {
+    paceClock.current?.dispose();
+    paceClock.current = null;
+    setPosition((current) =>
+      current.playing || current.arrival
+        ? {
+            ...current,
+            playing: false,
+            arrival: false,
+            scored: true,
+            epoch: current.epoch + 1,
+          }
+        : current,
+    );
+  }, []);
   const seek = useCallback(
     (index: number, animate: boolean, playing = false) => {
       if (!timeline) return;
@@ -128,7 +137,9 @@ export function GameReplay({
     const clock = new PlaybackClock(rate.current);
     paceClock.current = clock;
     void clock.wait(1100).then(
-      () => seek(position.index + 1, true, true),
+      () => {
+        if (paceClock.current === clock) seek(position.index + 1, true, true);
+      },
       () => {}, // Pause, seek and unmount cancel this pending step.
     );
     return () => {
@@ -136,20 +147,32 @@ export function GameReplay({
       if (paceClock.current === clock) paceClock.current = null;
     };
   }, [position, timeline, pause, seek]);
+  const hasMissingTiming = useMemo(
+    () => record.events.some((event) => !event.command.timedAt),
+    [record],
+  );
+  const playing = position.playing || position.arrival;
+  const atEnd = position.index === timeline?.length;
   return (
     <main className="game-replay">
       <header className="replay-heading">
         <div>
           <span className="eyebrow">
-            Scrabble history ·{" "}
+            <span className="replay-context">Scrabble · </span>
             {record.definition.wordBuddy ? "Word Buddy" : "Classic"}
           </span>
-          <h1>Game replay</h1>
+          <h1 ref={heading} tabIndex={-1}>
+            Game replay
+          </h1>
         </div>
         <div className="replay-heading-actions">
           <TurnCoaching game={record} onOpen={pause} />
-          <button className="button light" onClick={onClose}>
-            Close replay
+          <button
+            className="button light"
+            onClick={onClose}
+            aria-label="Close replay"
+          >
+            Close<span className="replay-extra"> replay</span>
           </button>
         </div>
       </header>
@@ -167,43 +190,44 @@ export function GameReplay({
             <div className="replay-buttons">
               <button
                 className="button light"
+                aria-label="Previous"
                 onClick={() => seek(position.index - 1, false)}
                 disabled={position.index === 0}
               >
-                Previous
+                Prev<span className="replay-extra">ious</span>
               </button>
               <button
                 className="button primary"
+                aria-label={!playing && atEnd ? "Replay again" : undefined}
                 disabled={!timeline.length}
                 onClick={() =>
-                  position.playing || position.arrival
+                  playing
                     ? pause()
-                    : seek(
-                        position.index === timeline.length
-                          ? 1
-                          : position.index + 1,
-                        true,
-                        true,
-                      )
+                    : seek(atEnd ? 1 : position.index + 1, true, true)
                 }
               >
-                {position.playing || position.arrival
-                  ? "Pause"
-                  : position.index === timeline.length
-                    ? "Replay again"
-                    : "Play"}
+                {playing ? (
+                  "Pause"
+                ) : atEnd ? (
+                  <>
+                    Replay<span className="replay-extra"> again</span>
+                  </>
+                ) : (
+                  "Play"
+                )}
               </button>
               <button
                 className="button light"
                 onClick={() => seek(position.index + 1, true)}
-                disabled={position.index === timeline.length}
+                disabled={atEnd}
               >
                 Next
               </button>
             </div>
             <label className="replay-speed">
-              Playback speed
+              <span>Playback speed</span>
               <select
+                aria-label="Playback speed"
                 value={speed}
                 onChange={(event) => setSpeed(Number(event.target.value))}
               >
@@ -228,21 +252,6 @@ export function GameReplay({
             <p className="replay-caption" role="status" aria-live="polite">
               {replayStepLabel(record, event)}
             </p>
-            <details className="replay-note">
-              <summary>
-                {record.events.some((event) => !event.command.timedAt)
-                  ? "Read-only · some timing unavailable"
-                  : "About this read-only replay"}
-              </summary>
-              <p>
-                Read-only · playback uses a steady pace at {speed}× speed.{" "}
-                {record.events.some((event) => !event.command.timedAt)
-                  ? "Some original timing was not recorded. "
-                  : ""}
-                Rack draws and exchanged letters are not shown.
-              </p>
-            </details>
-            <LeadCounts game={record} />
           </section>
           <SpectatorGame
             game={frame}
@@ -260,8 +269,35 @@ export function GameReplay({
               currentPlayerId: turn?.playerId ?? frame.currentPlayerId,
               revealScore,
               finish,
+              pause,
             }}
           />
+          <div
+            className="replay-insights"
+            onClickCapture={(event) => {
+              if (
+                event.target instanceof Element &&
+                event.target.closest("summary")
+              )
+                pause();
+            }}
+          >
+            <details className="replay-note">
+              <summary>
+                {hasMissingTiming
+                  ? "Read-only · some timing unavailable"
+                  : "About this read-only replay"}
+              </summary>
+              <p>
+                Read-only · playback uses a steady pace at {speed}× speed.{" "}
+                {hasMissingTiming
+                  ? "Some original timing was not recorded. "
+                  : ""}
+                Rack draws and exchanged letters are not shown.
+              </p>
+            </details>
+            <LeadCounts game={record} />
+          </div>
         </>
       )}
     </main>

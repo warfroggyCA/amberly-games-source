@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel, unitLabel } from "../lib/score-labels";
 import { ScrabbleModeFilter } from "./ScrabbleModeFilter";
 import { matchesScrabbleMode, type ScrabbleMode } from "../lib/scrabble-mode";
 import { useState } from "react";
@@ -115,6 +116,10 @@ export function RecordsPage({
       (g.kind !== "scrabble" ||
         matchesScrabbleMode(g.source?.definition.wordBuddy, mode)),
   );
+  const participantCount =
+    tab === "Journal"
+      ? new Set(filtered.flatMap((g) => g.players.map((p) => p.id))).size
+      : 0;
   const groups = [
     ...new Map(filtered.map((g) => [g.group, g.context])).entries(),
   ];
@@ -299,7 +304,7 @@ export function RecordsPage({
                       {feature.game.kind === "scrabble"
                         ? "Scrabble"
                         : "Crokinole"}{" "}
-                      points
+                      {unitLabel(feature.score, "point")}
                     </span>
                     <small>
                       {highlights.best.length > 1
@@ -332,7 +337,7 @@ export function RecordsPage({
                           <strong className="book-metric">
                             {closest.margin === 0
                               ? "Tie"
-                              : `${closest.margin} ${closest.margin === 1 ? "point" : "points"}`}
+                              : pointsLabel(closest.margin)}
                           </strong>
                           <p>
                             {closest.game.players
@@ -360,7 +365,7 @@ export function RecordsPage({
                       {word ? (
                         <>
                           <WordTiles word={word.word} />
-                          <strong>{word.score} points</strong>
+                          <strong>{pointsLabel(word.score)}</strong>
                           <p>
                             {name(word.playerId)}
                             {highlights.words.length > 1
@@ -444,8 +449,8 @@ export function RecordsPage({
                             {personal.pointsPerTurn.toFixed(1)}
                           </strong>
                           <p>
-                            {name(personal.id)} · {personal.humanTurns} human
-                            turns
+                            {name(personal.id)} ·{" "}
+                            {countLabel(personal.humanTurns, "human turn")}
                           </p>
                           <small>
                             Includes passes, exchanges and eligible
@@ -500,17 +505,28 @@ export function RecordsPage({
                     {personal ? (
                       <>
                         <p>
-                          {name(personal.id)} · {personal.uniqueWords.length}{" "}
-                          unique words played
+                          {name(personal.id)} ·{" "}
+                          {countLabel(
+                            personal.uniqueWords.length,
+                            "unique word",
+                          )}{" "}
+                          played
                         </p>
-                        <p>{personal.bingoCount} seven-tile bonuses</p>
+                        <p>
+                          {countLabel(
+                            personal.bingoCount,
+                            "seven-tile bonus",
+                            "seven-tile bonuses",
+                          )}
+                        </p>
                         {personal.biggestComebacks.map((a) => (
                           <button
                             key={a.gameId}
                             className="text-button"
                             onClick={() => onOpen(a.gameId)}
                           >
-                            {name(a.playerId)} overcame {a.deficit} points →
+                            {name(a.playerId)} overcame {pointsLabel(a.deficit)}{" "}
+                            →
                           </button>
                         ))}
                       </>
@@ -591,8 +607,8 @@ export function RecordsPage({
                           : `${name(rivalry.firstWins > rivalry.secondWins ? first : second)} leads by ${Math.abs(rivalry.firstWins - rivalry.secondWins)}`}
                       </h3>
                       <p>
-                        {rivalry.matches.length} games together · {rivalry.ties}{" "}
-                        {rivalry.ties === 1 ? "tie" : "ties"}
+                        {countLabel(rivalry.matches.length, "game")} together ·{" "}
+                        {countLabel(rivalry.ties, "tie")}
                       </p>
                     </div>
                     <div className="book-rival-player">
@@ -622,7 +638,7 @@ export function RecordsPage({
                           <h2>{name(id)}’s best</h2>
                           {best ? (
                             <>
-                              <strong>{best.score} points</strong>
+                              <strong>{pointsLabel(best.score)}</strong>
                               <button
                                 className="text-button"
                                 onClick={() => open(best.game)}
@@ -640,7 +656,9 @@ export function RecordsPage({
                       <h2>Closest finish</h2>
                       {rivalry.closest ? (
                         <>
-                          <strong>{rivalry.closest.margin} points apart</strong>
+                          <strong>
+                            {pointsLabel(rivalry.closest.margin)} apart
+                          </strong>
                           <button
                             className="text-button"
                             onClick={() => open(rivalry.closest!.game)}
@@ -670,17 +688,16 @@ export function RecordsPage({
             <>
               <div className="book-journal-summary">
                 <span>
-                  <strong>{filtered.length}</strong> completed games
+                  <strong>{filtered.length}</strong>{" "}
+                  {unitLabel(filtered.length, "completed game")}
                 </span>
                 <span>
-                  <strong>
-                    {
-                      new Set(
-                        filtered.flatMap((g) => g.players.map((p) => p.id)),
-                      ).size
-                    }
-                  </strong>{" "}
-                  players or sides
+                  <strong>{participantCount}</strong>{" "}
+                  {unitLabel(
+                    participantCount,
+                    "player or side",
+                    "players or sides",
+                  )}
                 </span>
                 <span>The scores, kept together</span>
               </div>

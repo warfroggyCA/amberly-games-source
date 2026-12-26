@@ -1,7 +1,18 @@
 import type { FinalResult } from "../domain/game";
 
-export const pointsLabel = (points: number) =>
-  `${points} ${Math.abs(points) === 1 ? "point" : "points"}`;
+export function unitLabel(
+  count: number,
+  singular: string,
+  plural = singular + "s",
+) {
+  return Math.abs(count) === 1 ? singular : plural;
+}
+
+export function countLabel(count: number, singular: string, plural?: string) {
+  return `${count} ${unitLabel(count, singular, plural)}`;
+}
+
+export const pointsLabel = (points: number) => countLabel(points, "point");
 
 type Result = Pick<
   FinalResult,

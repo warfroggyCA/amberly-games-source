@@ -1,3 +1,4 @@
+import { pointsLabel } from "../lib/score-labels";
 import type { CSSProperties } from "react";
 import { LETTER_VALUES, premiumAt } from "../domain/board";
 import type { Board, Placement, ScoredWord } from "../domain/types";
@@ -24,7 +25,7 @@ export function ReviewWord({
     <section
       className="review-word"
       style={{ "--review-letter-count": word.word.length } as CSSProperties}
-      aria-label={`${word.word}, ${word.score} points`}
+      aria-label={`${word.word}, ${pointsLabel(word.score)}`}
     >
       <ol
         className="review-tile-strip"

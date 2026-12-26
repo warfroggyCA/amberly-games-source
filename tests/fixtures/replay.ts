@@ -28,10 +28,14 @@ export function replayAction(
   if (!result.ok) throw Error(result.error.message);
   return result.game;
 }
-export function replayFixture({ coaching }: { coaching?: boolean } = {}) {
+export function replayFixture({
+  coaching,
+  wordBuddy,
+}: { coaching?: boolean; wordBuddy?: boolean } = {}) {
   const created = createGame({
     id: "recorded-replay",
     coaching,
+    wordBuddy,
     createdAt: "2026-10-04T12:00:00.000Z",
     players: [
       { id: "doug", name: "Doug", seat: 0 },

@@ -1,4 +1,5 @@
 "use client";
+import { pointsLabel } from "../lib/score-labels";
 import { useEffect, useState } from "react";
 import { TabletopIcon } from "./TabletopIcon";
 import { CrownIcon } from "./CrownIcon";
@@ -114,7 +115,7 @@ function BadgeDialog({
             src={image.url}
             width={1080}
             height={1080}
-            alt={`${result.game} ${result.winners.length > 1 ? "tied result" : "winner"}: ${result.winners.map((w) => `${w.name}, ${w.score} points`).join("; ")}${result.note ? `. ${result.note}` : ""}`}
+            alt={`${result.game} ${result.winners.length > 1 ? "tied result" : "winner"}: ${result.winners.map((w) => `${w.name}, ${pointsLabel(w.score)}`).join("; ")}${result.note ? `. ${result.note}` : ""}`}
           />
         ) : (
           <div className="result-badge-loading">
@@ -126,7 +127,7 @@ function BadgeDialog({
         <div className="sr-only">
           {result.winners.map((w, i) => (
             <p key={i}>
-              {w.name} · {w.score} points
+              {w.name} · {pointsLabel(w.score)}
             </p>
           ))}
           {result.note}

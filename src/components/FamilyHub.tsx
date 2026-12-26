@@ -36,7 +36,7 @@ import {
 import type { CrokinoleOperation } from "../lib/crokinole-contract";
 import { hasPermission } from "../lib/member-permissions";
 import { CrokinoleApp } from "./crokinole/CrokinoleApp";
-import { SCORING_LABELS } from "./crokinole/CrokinoleSetup";
+import { SCORING_LABELS } from "../lib/crokinole-labels";
 import type { CrokinoleGame } from "../domain/crokinole";
 import { CrokinoleDefaultsSettings } from "./crokinole/CrokinoleDefaultsSettings";
 import { ColourSettings } from "./crokinole/ColourSettings";

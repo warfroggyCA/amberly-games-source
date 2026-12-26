@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel } from "../../lib/score-labels";
 import { ResultBadge } from "../ResultBadge";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -22,7 +23,8 @@ import { Modal } from "../Modal";
 import { PlayerAvatar } from "../PlayerAvatar";
 import { Disc } from "./Disc";
 import { ColourSettings } from "./ColourSettings";
-import { CrokinoleSetup, SCORING_LABELS } from "./CrokinoleSetup";
+import { CrokinoleSetup } from "./CrokinoleSetup";
+import { SCORING_LABELS, FORMAT_LABELS } from "../../lib/crokinole-labels";
 import "./crokinole.css";
 import { useScoringWakeLock } from "./useScoringWakeLock";
 export type CrokinoleUiDraft = {
@@ -506,11 +508,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
           <div className="crokinole-match-heading">
             <div>
               <span className="eyebrow">
-                {match.definition.format === "free_for_all"
-                  ? "Family Free-for-All"
-                  : match.definition.format === "doubles"
-                    ? "Doubles"
-                    : "Singles"}
+                {FORMAT_LABELS[match.definition.format]}
                 {match.definition.mode === "practice" ? " · Private test" : ""}
               </span>
               <h1>Crokinole</h1>
@@ -520,7 +518,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
               {SCORING_LABELS[match.definition.scoringMode]} ·{" "}
               {match.definition.endCondition.type === "target"
                 ? `First to ${match.definition.endCondition.target}`
-                : `${match.definition.endCondition.rounds} rounds`}
+                : `${countLabel(match.definition.endCondition.rounds, "round")}`}
             </p>
           </div>
           <ResultBadge
@@ -538,7 +536,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                     note:
                       match.definition.mode === "practice"
                         ? "Practice game"
-                        : `${match.rounds.length} ${match.rounds.length === 1 ? "round" : "rounds"} played`,
+                        : `${countLabel(match.rounds.length, "round")} played`,
                   }
                 : null
             }
@@ -557,7 +555,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                     : `${participants.find((p) => p.id === match.result!.winnerIds[0])!.name} wins`
                   : "Saved where you left it"}
               </h2>
-              <p>{match.rounds.length} rounds played</p>
+              <p>{countLabel(match.rounds.length, "round")} played</p>
               {canScore && match.rounds.length > 0 && (
                 <button
                   className="button light"
@@ -709,7 +707,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                         {match.rounds.map((r) => (
                           <td key={r.id}>
                             <button
-                              aria-label={`${p.name}, round ${r.number}, ${r.awards[p.id]} points. Review round.`}
+                              aria-label={`${p.name}, round ${r.number}, ${pointsLabel(r.awards[p.id])}. Review round.`}
                               onClick={() => setDetails(r)}
                             >
                               {r.awards[p.id]}
@@ -865,7 +863,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                 }{" "}
                 {match.definition.scoringMode === "net_winner_only"
                   ? "net points"
-                  : `raw → ${details.awards[p.id]} points`}{" "}
+                  : `raw → ${pointsLabel(details.awards[p.id])}`}{" "}
                 · total {details.totals[p.id]}
               </span>
             </div>

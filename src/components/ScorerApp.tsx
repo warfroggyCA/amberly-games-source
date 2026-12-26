@@ -1,4 +1,5 @@
 "use client";
+import { countLabel, pointsLabel } from "../lib/score-labels";
 import { familyResultLabel } from "../lib/family-record-book";
 import { GameReplay } from "./GameReplay";
 import { HistoryParticipants } from "./HistoryParticipants";
@@ -197,14 +198,23 @@ export function ScorerApp({
   const [returnView, setReturnView] = useState<View | null>(null);
   const [replayGameId, setReplayGameId] = useState<string | null>(null);
   const resultReplayButton = useRef<HTMLButtonElement>(null);
-  const resultReplayScroll = useRef<number | null>(null);
+  const replayReturn = useRef<{ y: number; listId?: string } | null>(null);
+  function replayFromList(listId: string) {
+    replayReturn.current = { listId, y: window.scrollY };
+    setReplayGameId(listId);
+  }
   useEffect(() => {
-    if (replayGameId || resultReplayScroll.current === null) return;
-    const y = resultReplayScroll.current;
+    if (replayGameId || !replayReturn.current) return;
+    const { y, listId } = replayReturn.current;
     const frame = requestAnimationFrame(() => {
       window.scrollTo({ top: y, behavior: "instant" });
-      resultReplayButton.current?.focus({ preventScroll: true });
-      resultReplayScroll.current = null;
+      const trigger = listId
+        ? document.querySelector<HTMLButtonElement>(
+            `[data-replay-id="${CSS.escape(listId)}"]`,
+          )
+        : resultReplayButton.current;
+      trigger?.focus({ preventScroll: true });
+      replayReturn.current = null;
     });
     return () => cancelAnimationFrame(frame);
   }, [replayGameId]);
@@ -1212,7 +1222,7 @@ export function ScorerApp({
             className="button light"
             ref={resultReplayButton}
             onClick={() => {
-              resultReplayScroll.current = window.scrollY;
+              replayReturn.current = { y: window.scrollY };
               setReplayGameId(game.id);
               window.scrollTo({ top: 0, behavior: "instant" });
             }}
@@ -1319,11 +1329,6 @@ export function ScorerApp({
     const recorded = state.data.games.find((item) => item.id === replayGameId);
     return (
       <div className="app-shell replay-shell">
-        <AmberlyHeader
-          onHome={() => setReplayGameId(null)}
-          onMenu={() => setReplayGameId(null)}
-          menuLabel="Close replay"
-        />
         {recorded ? (
           <GameReplay
             key={`${recorded.id}:${recorded.revision}`}
@@ -1663,7 +1668,7 @@ export function ScorerApp({
                   gameAccess={state.shared?.gameAccess}
                   games={state.data.games.slice(-3).reverse()}
                   onOpen={openGame}
-                  onReplay={setReplayGameId}
+                  onReplay={replayFromList}
                   renderItem={renderGameItem}
                 />
               </>
@@ -1755,7 +1760,7 @@ export function ScorerApp({
                   gameAccess={state.shared?.gameAccess}
                   games={[...state.data.games].reverse()}
                   onOpen={openGame}
-                  onReplay={setReplayGameId}
+                  onReplay={replayFromList}
                 />
                 {state.shared?.nextCursor && (
                   <button
@@ -2051,7 +2056,7 @@ export function ScorerApp({
                       <aside className="score-panel">
                         <div className="panel-heading">
                           <h2>Score sheet</h2>
-                          <span>{game.turns.length} turns</span>
+                          <span>{countLabel(game.turns.length, "turn")}</span>
                         </div>
                         <div className="segmented full">
                           {(["Rounds", "Turns"] as const).map((t) => (
@@ -2267,7 +2272,8 @@ export function ScorerApp({
                     {i + 1}. {move.words.map((w) => w.word).join(" + ")}
                   </strong>
                   <p>
-                    {move.score} points · {move.newTileCount} tiles ·{" "}
+                    {pointsLabel(move.score)} ·{" "}
+                    {countLabel(move.newTileCount, "tile")} ·{" "}
                     {move.placements
                       .map(
                         (p) =>
@@ -2740,7 +2746,8 @@ function GameList({
                     ? "Private test · "
                     : ""}
                   {g.definition.wordBuddy ? "Word Buddy" : "Classic"} ·{" "}
-                  {g.turns.length} turns · {g.assistance ? "Assisted · " : ""}
+                  {countLabel(g.turns.length, "turn")} ·{" "}
+                  {g.assistance ? "Assisted · " : ""}
                   {g.status === "finalized"
                     ? g.result?.reason === "early"
                       ? "Ended early"
@@ -2767,6 +2774,7 @@ function GameList({
             </button>
             <button
               className="button light replay-entry"
+              data-replay-id={g.id}
               onClick={() => onReplay(g.id)}
               aria-label={`Replay ${historyLabel(g.players, [], profiles, undefined, " and ")}`}
             >
@@ -2838,7 +2846,7 @@ function Ending({
         )
       : [];
   const rackEntryHelp = missingRacks.length
-    ? `Enter the remaining letters to enable assisted finish: ${missingRacks.map((player) => `${nameOf(game, player)} — ${game.expectedRackCounts[player]} tiles`).join("; ")}. If a physical rack is actually empty, use Check counts again to correct the recorded counts.`
+    ? `Enter the remaining letters to enable assisted finish: ${missingRacks.map((player) => `${nameOf(game, player)} — ${countLabel(game.expectedRackCounts[player], "tile")}`).join("; ")}. If a physical rack is actually empty, use Check counts again to correct the recorded counts.`
     : null;
   const action: Action =
     mode === "assist"

@@ -1,3 +1,4 @@
+import { countLabel, pointsLabel } from "../lib/score-labels";
 import { buildPlayerRecords } from "../domain/records";
 import type { GameState } from "../domain/game";
 import type { GameAccess } from "../lib/shared-contract";
@@ -69,8 +70,12 @@ export function ScrabbleRecordDetails({
             >
               <h2>{player.name}</h2>
               <p>
-                {record.wordsFormed} words · {record.bingoCount} seven-tile
-                bonuses
+                {countLabel(record.wordsFormed, "word")} ·{" "}
+                {countLabel(
+                  record.bingoCount,
+                  "seven-tile bonus",
+                  "seven-tile bonuses",
+                )}
               </p>
               <h3>Highest scoring words</h3>
               {record.highestWords.length ? (
@@ -80,7 +85,7 @@ export function ScrabbleRecordDetails({
                     key={`${word.turnId}-${index}`}
                     onClick={() => onOpen(word.gameId)}
                   >
-                    {word.word} · {word.score} points
+                    {word.word} · {pointsLabel(word.score)}
                   </button>
                 ))
               ) : (
@@ -93,7 +98,7 @@ export function ScrabbleRecordDetails({
                   key={turn.turnId}
                   onClick={() => onOpen(turn.gameId)}
                 >
-                  {turn.score} points · Round {turn.round}
+                  {pointsLabel(turn.score)} · Round {turn.round}
                 </button>
               ))}
               {record.competitiveGroups.map((group) => (
@@ -102,8 +107,8 @@ export function ScrabbleRecordDetails({
                 >
                   <h3>{group.participantCount}-player games</h3>
                   <p>
-                    {group.games} completed · {group.wins} wins · {group.ties}{" "}
-                    ties
+                    {group.games} completed · {countLabel(group.wins, "win")} ·{" "}
+                    {countLabel(group.ties, "tie")}
                   </p>
                   <p>
                     Average final score: {group.averageFinalScore.toFixed(1)} ·
@@ -119,8 +124,8 @@ export function ScrabbleRecordDetails({
                     onClick={() => onOpen(turn.gameId)}
                   >
                     {turn.deficitOvercome > 0
-                      ? `Clutch turn: ${turn.score} points, overcoming a ${turn.deficitOvercome}-point deficit`
-                      : `Took the lead: ${turn.score} points`}
+                      ? `Clutch turn: ${pointsLabel(turn.score)}, overcoming a ${turn.deficitOvercome}-point deficit`
+                      : `Took the lead: ${pointsLabel(turn.score)}`}
                   </button>
                 </p>
               ))}

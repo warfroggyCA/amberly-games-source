@@ -116,6 +116,13 @@ test("main History replays an unhydrated Scrabble result and restores filters, f
   const board = await page.locator(".game-replay .board-grid").boundingBox();
   expect(board!.width).toBeGreaterThanOrEqual(200);
   expect(board!.height).toBeGreaterThanOrEqual(200);
+  expect(board!.y + board!.height).toBeLessThanOrEqual(
+    page.viewportSize()!.height + 1,
+  );
+  expect(
+    (await page.getByRole("region", { name: "Replay controls" }).boundingBox())!
+      .y,
+  ).toBeGreaterThanOrEqual(0);
   await page.screenshot({
     path: info.outputPath("main-history-replay-viewer.png"),
     fullPage: true,
