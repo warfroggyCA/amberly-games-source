@@ -197,7 +197,7 @@ test("vertical entry stays readable through short landscape rotation and acciden
       page.getByRole("region", { name: "Board workspace" }).getByRole("alert"),
     ).toHaveCount(0);
     await expect(page.getByTestId("cell-H9")).toHaveAccessibleName(
-      "H9 O, 1 points",
+      "H9 O, 1 point",
     );
     await expect(page.getByTestId("cell-H10")).toHaveAccessibleName(
       "H10 G, 2 points",
@@ -256,7 +256,7 @@ test("vertical entry stays readable through short landscape rotation and acciden
     .click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("cell-H9")).toHaveAccessibleName(
-    "H9 O, 1 points",
+    "H9 O, 1 point",
   );
   await expect(page.getByTestId("cell-H10")).toHaveAccessibleName(
     "H10 G, 2 points",

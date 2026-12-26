@@ -86,7 +86,7 @@ test("new scoring tab takes ownership and preserves the previous tab's letters",
     .getByRole("textbox", { name: "Type letters on the board" })
     .pressSequentially("CAT");
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   const second = await context.newPage();
   await second.goto("/family/scrabble");
@@ -94,7 +94,7 @@ test("new scoring tab takes ownership and preserves the previous tab's letters",
     .getByRole("button", { name: "Return to game", exact: true })
     .click();
   await expect(second.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   await expect(
     page.getByRole("heading", { name: "Scoring moved to another tab" }),
@@ -107,7 +107,7 @@ test("new scoring tab takes ownership and preserves the previous tab's letters",
     .getByRole("button", { name: "Return to game", exact: true })
     .click();
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   await expect(
     second.getByRole("heading", { name: "Scoring moved to another tab" }),

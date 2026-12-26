@@ -232,7 +232,7 @@ test("signed-in scorer has local arrow navigation and upright letters without ro
   );
   await input.pressSequentially("E");
   await expect(page.getByTestId("cell-G6")).toHaveAccessibleName(
-    "G6 E, 1 points",
+    "G6 E, 1 point",
   );
   await upright(page.getByTestId("cell-G6").locator(".letter-tile"));
   expect(JSON.stringify(game)).toBe(saved);
@@ -289,7 +289,7 @@ test("viewer refresh preserves game while the scorer keeps an unsaved entry", as
     });
     await input.pressSequentially("E");
     await expect(scorer.getByTestId("cell-H7")).toHaveAccessibleName(
-      "H7 E, 1 points",
+      "H7 E, 1 point",
     );
     await expect.poll(() => saves).toBeGreaterThan(0);
     const viewer = await fixture(page, false, "erin", game);
@@ -306,7 +306,7 @@ test("viewer refresh preserves game while the scorer keeps an unsaved entry", as
       page.getByLabel("Current turn elapsed time", { exact: true }),
     ).toBeVisible();
     await expect(scorer.getByTestId("cell-H7")).toHaveAccessibleName(
-      "H7 E, 1 points",
+      "H7 E, 1 point",
     );
     expect(JSON.stringify(viewer.family.games[0])).toBe(viewer.saved);
     releaseSave();

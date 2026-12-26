@@ -62,7 +62,7 @@ import { PlayerSetup } from "./PlayerSetup";
 import { TileRackInput } from "./TileRackInput";
 import { TileBagButton } from "./TileBagButton";
 import { ExtraTiles } from "./ExtraTiles";
-import { WinnerBanner } from "./WinnerBanner";
+import { WinnerBanner, WinnerDetails } from "./WinnerBanner";
 import { WordReference } from "./WordReference";
 import { PlayedWordDetails } from "./PlayedWordDetails";
 import { OfficialWordSearch } from "./OfficialWordSearch";
@@ -82,6 +82,7 @@ import { PlayTiles } from "./PlayTiles";
 import Link from "next/link";
 import "./game-screen.css";
 import "./compact-table.css";
+import "./final-results.css";
 import { GameScorePanel } from "./GameScorePanel";
 import { useGameSounds } from "./useGameSounds";
 import { TurnCoaching } from "./TurnCoaching";
@@ -1176,6 +1177,9 @@ export function ScorerApp({
         onExport={store.exportWorkspace}
       />
     );
+  const finished = view === "Play" && game?.status === "finalized";
+  const resultStatus =
+    finished && game ? familyResultLabel(game, correctionAccess) : undefined;
   const compactReturn =
     !!returnView && view === "Play" && game && game.status !== "finalized";
   const returnNavigation = view === "Play" &&
@@ -1216,6 +1220,7 @@ export function ScorerApp({
             Replay
           </button>
         )}
+        {playAgain}
         {!compactReturn && returnView && returnView !== "History" && (
           <button
             className="text-button"
@@ -1372,7 +1377,16 @@ export function ScorerApp({
             </p>
           )}
           {!compactReturn && returnNavigation}
-          {playAgain}
+          {finished && (
+            <div className="viewer-final-summary">
+              <h1>Final results</h1>
+              <WinnerDetails
+                game={game}
+                profiles={state.data.players}
+                status={resultStatus}
+              />
+            </div>
+          )}
           {draftRecovery}
           <SpectatorGame
             coaching={<TurnCoaching game={game} />}
@@ -1391,7 +1405,9 @@ export function ScorerApp({
       </div>
     );
   return (
-    <div className={`app-shell ${fitGame ? "game-screen" : ""}`}>
+    <div
+      className={`app-shell ${fitGame ? "game-screen" : finished ? "final-game" : ""}`}
+    >
       {beginPanel}
       {livePreview.connectionFailed && (
         <span className="live-preview-connection" role="status">
@@ -1782,9 +1798,8 @@ export function ScorerApp({
                 onHistory={() => setView("History")}
               />
             )}
-            {playAgain}
             {draftRecovery}
-            {view === "Play" && game && !fitGame && (
+            {view === "Play" && game && !fitGame && !finished && (
               <TurnCoaching game={game} />
             )}
             {view === "Play" &&
@@ -1816,44 +1831,39 @@ export function ScorerApp({
               ) : (
                 <>
                   <div className="game-heading">
-                    <div>
-                      <span className="eyebrow">
-                        {game.mode === "solo"
-                          ? "Solo practice"
-                          : `${game.players.length} at the table`}{" "}
-                        · {game.direction}
-                      </span>
-                      <h1
-                        className={
-                          !game.result && game.status !== "paused"
-                            ? "sr-only"
-                            : undefined
-                        }
-                      >
-                        {game.result
-                          ? "Final results"
-                          : game.status === "paused"
-                            ? "Game paused"
-                            : "Current game"}
-                      </h1>
-                    </div>
-                    {!fitGame && gameActions}
+                    <h1
+                      className={
+                        game.result || game.status === "paused"
+                          ? undefined
+                          : "sr-only"
+                      }
+                    >
+                      {game.result
+                        ? "Final results"
+                        : game.status === "paused"
+                          ? "Game paused"
+                          : "Current game"}
+                    </h1>
+                    {!fitGame && !finished && gameActions}
                   </div>
                   <div className="game-notices">
-                    <WinnerBanner game={game} profiles={state.data.players} />
-                    {game.result && (
-                      <p className="result-record-status">
-                        {game.definition.wordBuddy ? "Word Buddy" : "Classic"} ·{" "}
-                        {familyResultLabel(game, correctionAccess)}
-                      </p>
-                    )}
-                    {!fitGame && renderGameStatus?.(game)}
+                    <WinnerBanner
+                      game={game}
+                      profiles={state.data.players}
+                      status={resultStatus}
+                    >
+                      {finished && gameActions}
+                      {finished && <TurnCoaching game={game} />}
+                    </WinnerBanner>
+                    {!fitGame && !finished && renderGameStatus?.(game)}
                     {!fitGame && game.tileSupply && (
                       <p className="nonstandard-banner">
-                        Nonstandard tile set · {getTileTotal(game)} tiles · Kept
-                        in history, excluded from player records
+                        Nonstandard tile set · {getTileTotal(game)} tiles
+                        {!finished &&
+                          " · Kept in history, excluded from player records"}
                       </p>
                     )}
+                    {finished && renderGameStatus?.(game)}
                   </div>
                   <div className="play-layout resizable-play panel-hidden">
                     <div className="table-area">

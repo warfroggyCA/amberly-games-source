@@ -198,3 +198,73 @@ for (const source of ["scoreboard", "draft"])
       expect(reads).toBe(last);
     },
   );
+
+async function showCompletedViewer(
+  page: import("@playwright/test").Page,
+  points: number,
+) {
+  const game = viewerFixture();
+  // This deliberately checks the spectator projection, including a non-positive
+  // edge case. The game reducer and replay tiebreaks are exercised in game.test.
+  const scores = { ada: points, ben: points };
+  const result = {
+    winnerIds: ["ada"],
+    scores,
+    scoresBeforeAdjustments: { ada: 10, ben: 0 },
+    reason: "early",
+    assisted: false,
+    unequalTurns: true,
+    adjustments: {
+      ada: { deduction: 10 - points, transfer: 0, finalScore: points },
+      ben: { deduction: -points, transfer: 0, finalScore: points },
+    },
+  };
+  await page.route("**/api/watch", (route) =>
+    route.fulfill({
+      json: {
+        version: "complete",
+        game: { ...game, status: "finalized", result },
+      },
+    }),
+  );
+  await page.route("**/api/watch/draft", (route) =>
+    route.fulfill({ json: { draft: null } }),
+  );
+  await page.goto(`/watch#${"b".repeat(64)}`);
+}
+for (const score of [0, -2])
+  test(`viewers use the recorded tiebreak winner with a final score of ${score}`, async ({
+    page,
+  }) => {
+    await showCompletedViewer(page, score);
+    const board = page.getByRole("region", { name: "Live game viewer" });
+    await expect(
+      board.getByRole("button", { name: /Ada, .*points, winner/i }),
+    ).toBeVisible();
+    await expect(
+      board.getByRole("button", { name: /Ben, .*winner/i }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: /^Scores\./ }).click();
+    const dialog = page.getByRole("dialog", { name: "Final scores" });
+    await expect(dialog.locator(".spectator-ranking svg")).toHaveCount(1);
+    await expect(dialog).toContainText(/higher score before/i);
+    await expect(
+      dialog.getByRole("button", { name: /Ada.*winner/i }),
+    ).toBeVisible();
+  });
+
+test("viewers can pick a word without having to tap a tiny tile", async ({
+  page,
+}) => {
+  await showCompletedViewer(page, 0);
+  await page.getByRole("button", { name: /^Scores\./ }).click();
+  const dialog = page.getByRole("dialog", { name: "Final scores" });
+  const word = dialog.getByRole("button", { name: /CAT.*Ada/ });
+  await expect(word).toBeVisible();
+  expect((await word.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await word.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("complementary", { name: "CAT word details" }),
+  ).toBeVisible();
+});

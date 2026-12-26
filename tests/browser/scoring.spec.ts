@@ -104,7 +104,7 @@ test("draft survives refresh; distant entry is blocked and on-tile backspace wor
     .press("Backspace");
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(/J8 empty/);
   await expect(page.getByTestId("cell-I8")).toHaveAccessibleName(
-    "I8 A, 1 points",
+    "I8 A, 1 point",
   );
 });
 

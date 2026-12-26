@@ -216,3 +216,52 @@ test("sharing asks before disconnecting viewers and queues only the verifier", a
   expect(operations[1]?.type).toEqual("revoke-watch-link");
   await expect(input).toHaveCount(0);
 });
+
+test("final result shows the winner before the controls and a legible saved board", async ({
+  page,
+}) => {
+  await resultFixture(page);
+  const banner = page.getByRole("region", { name: "Game result" });
+  const scores = page.getByRole("button", { name: "Expand score panel" });
+  await expect(banner).toContainText("Doug wins!");
+  await expect(page.locator(".result-record-status")).toHaveCount(1);
+  await expect(banner).not.toContainText("Preview game");
+  expect((await banner.boundingBox())!.y).toBeLessThan(
+    (await scores.boundingBox())!.y,
+  );
+  await expect(page.getByRole("list", { name: "Final scores" })).toContainText(
+    "126",
+  );
+  await expect(page.getByRole("list", { name: "Final scores" })).toContainText(
+    "197",
+  );
+  const grid = page.getByRole("grid", { name: "Scrabble board, 15 by 15" });
+  await scores.scrollIntoViewIfNeeded();
+  expect(
+    await scores.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const center = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return (
+        button.contains(center) &&
+        Array.from(button.children).every((c) => {
+          const rect = c.getBoundingClientRect();
+          return rect.left >= box.left && rect.right <= box.right;
+        })
+      );
+    }),
+  ).toBe(true);
+  const first = await grid.getByTestId("cell-A1").boundingBox();
+  const second = await grid.getByTestId("cell-B1").boundingBox();
+  expect(second!.x).toBeGreaterThan(first!.x);
+  expect((await grid.boundingBox())!.width).toBeGreaterThanOrEqual(
+    Math.min(page.viewportSize()!.width - 62, 500),
+  );
+  await page.getByRole("button", { name: "Enlarge board" }).click();
+  await expect(page.getByRole("button", { name: "Fit board" })).toBeVisible();
+  expect((await grid.boundingBox())!.width).toBeGreaterThanOrEqual(540);
+  await fitsWidth(page);
+  await page.getByRole("button", { name: "Fit board" }).click();
+});

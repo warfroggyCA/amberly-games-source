@@ -1,4 +1,5 @@
 "use client";
+import { pointsLabel, tiebreakLabel } from "../lib/score-labels";
 import { WordBuddy } from "./WordBuddy";
 import { PlayerElapsedTime } from "./TurnTiming";
 import { TurnClock, TimingSummary } from "./TurnTiming";
@@ -67,6 +68,8 @@ export function SpectatorGame({
   );
   const stageRef = useRef<HTMLElement>(null);
   const [selectedGameId, setSelectedGameId] = useState(game.id);
+  const wordDetail = useRef<HTMLElement>(null);
+  const scoresButton = useRef<HTMLButtonElement>(null);
   const [scoresOpen, setScoresOpen] = useState(false);
   const [selection, setSelection] = useState<Selection>(null);
   const [squareOpen, setSquareOpen] = useState<string | null>(null);
@@ -118,8 +121,15 @@ export function SpectatorGame({
   const chosenWord = selection?.type === "word" ? selectedWords[0] : null;
   const squareWords = squareOpen ? (wordsByCell.get(squareOpen) ?? []) : [];
   const scores = game.result?.scores ?? game.scores;
-  const ranking = [...game.players].sort((a, b) => scores[b.id] - scores[a.id]);
-  const topScore = ranking.length ? scores[ranking[0].id] : 0;
+  const winners = game.result?.winnerIds ?? [];
+  const ranking = [...game.players].sort(
+    (a, b) =>
+      scores[b.id] - scores[a.id] ||
+      Number(winners.includes(b.id)) - Number(winners.includes(a.id)),
+  );
+  const tiebreak = tiebreakLabel(game.result);
+  const winnerLabel =
+    game.result?.winnerIds.length === 1 ? "Winner" : "Joint winner";
   const crown = liveLeader(game.order, scores, game.turns);
   const displayScores = playback.scores;
   const displayCrown = liveLeader(game.order, displayScores, playback.turns);
@@ -132,24 +142,27 @@ export function SpectatorGame({
   const displayLeaderIds = displayRanking
     .filter((p) => displayScores[p.id] === displayTopScore)
     .map((p) => p.id);
-  const leaderText =
-    game.turns.length === 0
-      ? "No scores yet"
-      : displayLeaderIds.length > 1
-        ? "Tied for the lead"
-        : `${displayRanking[0]?.name ?? "Player"} leads`;
   const nameOf = (id: string) =>
     game.players.find((p) => p.id === id)?.name ?? "Player";
   const statusText =
     game.status === "finalized"
-      ? game.result?.winnerIds.length
-        ? `${game.result.winnerIds.map(nameOf).join(" & ")} ${game.result.winnerIds.length > 1 ? "win" : "wins"}`
+      ? winners.length
+        ? `${winners.map(nameOf).join(" & ")} ${winners.length > 1 ? "tied" : "wins"}`
         : "Game complete"
       : game.status === "paused"
         ? "Game paused"
         : game.pendingEnd
           ? "Ending game"
           : null;
+  const leaderText = game.result
+    ? `${statusText ?? "Final"}. Final score ${displayTopScore}`
+    : game.turns.length === 0
+      ? "No scores yet"
+      : `${
+          displayLeaderIds.length > 1
+            ? "Tied for the lead"
+            : `${displayRanking[0]?.name ?? "Player"} leads`
+        }. Leading score ${displayTopScore}`;
   const last = game.turns.at(-1);
   const rows = buildRoundRows(game, false);
   function pickPlayer(id: string) {
@@ -189,9 +202,10 @@ export function SpectatorGame({
         onOpen={playback.finish}
       />
       <button
+        ref={scoresButton}
         className="tabletop-tool spectator-scores-toggle"
-        aria-label={`Scores. ${leaderText}. Leading score ${displayTopScore}`}
-        title="Scores and game history"
+        aria-label={`Scores. ${leaderText}. View scores and words played`}
+        title="Scores and words played"
         aria-haspopup="dialog"
         aria-expanded={scoresOpen}
         onClick={(event) => {
@@ -250,7 +264,7 @@ export function SpectatorGame({
       ) : (
         <div className="spectator-inline-tools">{tools}</div>
       )}
-      {game.status === "finalized" && (
+      {game.status === "finalized" && (!game.definition || replayPlayback) && (
         <p className="muted">
           {game.wordBuddy || game.definition?.wordBuddy
             ? "Word Buddy"
@@ -292,17 +306,13 @@ export function SpectatorGame({
             const isCurrent =
               game.status === "active" &&
               player.id === playback.currentPlayerId;
-            const isLeader =
-              displayTopScore > 0 &&
-              (game.result
-                ? displayLeaderIds.includes(player.id)
-                : displayCrown?.playerId === player.id);
+            const isLeader = game.result
+              ? winners.includes(player.id)
+              : displayTopScore > 0 && displayCrown?.playerId === player.id;
             const isSelected =
               selection?.type === "player" && selection.id === player.id;
             const leaderLabel = game.result
-              ? displayLeaderIds.length > 1
-                ? "Joint winner"
-                : "Winner"
+              ? winnerLabel
               : displayCrown
                 ? LEADER_LABELS[displayCrown.reason]
                 : "Leader";
@@ -328,7 +338,7 @@ export function SpectatorGame({
                   type="button"
                   className="spectator-seat-copy"
                   aria-pressed={isSelected}
-                  aria-label={`${player.name}, ${displayScores[player.id]} points${isCurrent ? ", playing now" : ""}${isLeader ? `, ${leaderLabel.toLowerCase()}` : ""}. Highlight their words`}
+                  aria-label={`${player.name}, ${pointsLabel(displayScores[player.id])}${isCurrent ? ", playing now" : ""}${isLeader ? `, ${leaderLabel.toLowerCase()}` : ""}. Highlight their words`}
                   onClick={() => pickPlayer(player.id)}
                 >
                   <strong className="spectator-seat-name" title={player.name}>
@@ -354,7 +364,7 @@ export function SpectatorGame({
                       You · seat {player.seat + 1}
                     </small>
                   )}
-                  {game.expectedRackCounts && (
+                  {!game.result && game.expectedRackCounts && (
                     <small className="board-seat-rack">
                       {game.expectedRackCounts[player.id]} tiles left
                     </small>
@@ -401,7 +411,7 @@ export function SpectatorGame({
                               aria-pressed={
                                 chosenWord?.cells.includes(cell) ?? false
                               }
-                              aria-label={`${pendingTile ? "Provisional tile, not recorded. " : ""}${coordinate} ${tile.letter}${tile.blank ? " blank, zero points" : `, ${LETTER_VALUES[tile.letter]} points`}. ${matches.length ? `View ${[...new Set(matches.map((w) => w.word))].join(", ")}` : "No recorded word"}`}
+                              aria-label={`${pendingTile ? "Provisional tile, not recorded. " : ""}${coordinate} ${tile.letter}${tile.blank ? " blank, zero points" : `, ${pointsLabel(LETTER_VALUES[tile.letter])}`}. ${matches.length ? `View ${[...new Set(matches.map((w) => w.word))].join(", ")}` : "No recorded word"}`}
                             >
                               <span
                                 className={`letter-tile ${tile.blank ? "blank-tile" : ""}`}
@@ -469,6 +479,8 @@ export function SpectatorGame({
       {chosenWord && (
         <aside
           className="spectator-word-detail"
+          ref={wordDetail}
+          tabIndex={-1}
           aria-label={`${chosenWord.word} word details`}
         >
           <div className="spectator-word-detail-heading">
@@ -476,7 +488,10 @@ export function SpectatorGame({
             <button
               className="icon-button"
               aria-label="Clear word selection"
-              onClick={() => setSelection(null)}
+              onClick={() => {
+                setSelection(null);
+                scoresButton.current?.focus({ preventScroll: true });
+              }}
             >
               ×
             </button>
@@ -605,7 +620,7 @@ export function SpectatorGame({
                   <span className="spectator-player-initial">
                     {p.name.charAt(0)}
                     {(game.result
-                      ? topScore > 0 && scores[p.id] === topScore
+                      ? winners.includes(p.id)
                       : crown?.playerId === p.id) && <CrownIcon />}
                   </span>
                   <span>
@@ -614,7 +629,7 @@ export function SpectatorGame({
                       {game.status === "active" && p.id === game.currentPlayerId
                         ? "Playing now · "
                         : ""}
-                      Show words
+                      {winners.includes(p.id) && `${winnerLabel} · `}Show words
                     </small>
                   </span>
                   <b>{scores[p.id]}</b>
@@ -622,6 +637,41 @@ export function SpectatorGame({
               </li>
             ))}
           </ol>
+          {tiebreak && <p>{tiebreak}</p>}
+          {!!words.length && (
+            <section aria-label="Words played" className="viewer-word-list">
+              <h3>Words played</h3>
+              <div className="spectator-word-choices">
+                {words
+                  .slice()
+                  .reverse()
+                  .map((word) => (
+                    <button
+                      type="button"
+                      key={word.id}
+                      onClick={() => {
+                        playback.finish();
+                        setScoresOpen(false);
+                        setSelection({ type: "word", id: word.id });
+                        requestAnimationFrame(() =>
+                          wordDetail.current?.focus({ preventScroll: true }),
+                        );
+                      }}
+                    >
+                      <strong>{word.word}</strong>
+                      <span>
+                        {nameOf(word.playerId)} · {pointsLabel(word.score)}
+                      </span>
+                      <small>
+                        Round {word.round} · {pointsLabel(word.turnScore)} for
+                        the turn
+                        {word.source === "assisted" ? " · Assisted" : ""}
+                      </small>
+                    </button>
+                  ))}
+              </div>
+            </section>
+          )}
           <TimingSummary game={game} />
           {confirmation}
           <details className="spectator-history">

@@ -1,4 +1,5 @@
 "use client";
+import { pointsLabel } from "../lib/score-labels";
 import { PlayerElapsedTime } from "./TurnTiming";
 import {
   readDirectionPreference,
@@ -270,11 +271,33 @@ export function BoardEditor({
   }, [focused, fitScreen]);
   useEffect(() => {
     if ((!focused && !zoom) || blank || review) return;
+    if (game.status === "finalized") {
+      const frame = requestAnimationFrame(() => {
+        const scroll =
+          workspace.current?.querySelector<HTMLElement>(".board-scroll");
+        if (scroll)
+          scroll.scrollTo({
+            left: (scroll.scrollWidth - scroll.clientWidth) / 2,
+            top: (scroll.scrollHeight - scroll.clientHeight) / 2,
+            behavior: "instant",
+          });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     const frame = requestAnimationFrame(() =>
       revealEntry(workspace.current, fitScreen, current.current),
     );
     return () => cancelAnimationFrame(frame);
-  }, [focused, draft.row, draft.col, zoom, blank, review, fitScreen]);
+  }, [
+    focused,
+    draft.row,
+    draft.col,
+    zoom,
+    blank,
+    review,
+    fitScreen,
+    game.status,
+  ]);
   useEffect(() => {
     const dialog = workspace.current;
     return () => {
@@ -762,8 +785,10 @@ export function BoardEditor({
       data-board-perspective={perspective}
       style={
         {
-          "--board-rotation": `${perspective * 90}deg`,
-          "--letter-rotation": `${-perspective * 90}deg`,
+          // Finished boards read in the same direction as History and Replay.
+          // Only the live editor needs to face the scorer's physical seat.
+          "--board-rotation": game.result ? "0deg" : `${perspective * 90}deg`,
+          "--letter-rotation": game.result ? "0deg" : `${-perspective * 90}deg`,
         } as CSSProperties
       }
     >
@@ -871,7 +896,7 @@ export function BoardEditor({
                 role="group"
                 data-turn-player={p.id}
                 className={`board-seat board-seat-${displayedSeat(p.seat, perspective)} ${p.id === displayCurrentPlayerId && game.status === "active" ? "is-current" : ""}`}
-                aria-label={`${p.name}, ${displayedScores[p.id]} points${p.id === displayCurrentPlayerId && game.status === "active" ? ", current player" : ""}`}
+                aria-label={`${p.name}, ${pointsLabel(displayedScores[p.id])}${p.id === displayCurrentPlayerId && game.status === "active" ? ", current player" : ""}`}
               >
                 <span className="board-seat-avatar">
                   <span className={`avatar colour-${p.seat}`}>
@@ -932,7 +957,17 @@ export function BoardEditor({
                 </span>
               </div>
             ))}
-            <div className="board-scroll">
+            <div
+              className="board-scroll"
+              {...(game.status === "finalized" && zoom
+                ? {
+                    tabIndex: 0,
+                    role: "region",
+                    "aria-label":
+                      "Enlarged final board. Scroll to see all squares.",
+                  }
+                : {})}
+            >
               <div className={`board-frame ${zoom ? "is-zoomed" : ""}`}>
                 <div
                   className="board-grid"
@@ -956,7 +991,7 @@ export function BoardEditor({
                           draft.row === r &&
                           draft.col === c &&
                           !disabled;
-                        const label = `${LETTERS[c]}${r + 1}${shown ? ` ${shown.letter}${shown.blank ? " blank, zero points" : `, ${LETTER_VALUES[shown.letter]} points`}` : ` empty${premium ? ` ${premium}` : ""}`}`;
+                        const label = `${LETTERS[c]}${r + 1}${shown ? ` ${shown.letter}${shown.blank ? " blank, zero points" : `, ${pointsLabel(LETTER_VALUES[shown.letter])}`}` : ` empty${premium ? ` ${premium}` : ""}`}`;
                         return (
                           <button
                             key={c}
@@ -1376,27 +1411,20 @@ export function BoardEditor({
                 </button>
               </div>
             ) : (
-              <div className="turn-review-bar">
-                <div>
-                  <span className="eyebrow">
-                    {game.status === "finalized"
-                      ? "Game complete"
-                      : `Round ${Math.floor(game.turns.length / game.order.length) + 1}`}
-                  </span>
-                  <h2>
-                    {game.status === "finalized"
-                      ? "The final board"
-                      : `${player.name}’s turn`}
-                  </h2>
-                  <span className="muted">
-                    {preview?.ok
-                      ? `${preview.words.map((w) => w.word).join(" + ")} · ${preview.newTileCount} new tiles`
-                      : game.status === "finalized"
-                        ? "All recorded turns are available in the score sheet."
+              game.status !== "finalized" && (
+                <div className="turn-review-bar">
+                  <div>
+                    <span className="eyebrow">
+                      Round{" "}
+                      {Math.floor(game.turns.length / game.order.length) + 1}
+                    </span>
+                    <h2>{player.name}’s turn</h2>
+                    <span className="muted">
+                      {preview?.ok
+                        ? `${preview.words.map((w) => w.word).join(" + ")} · ${preview.newTileCount} new tiles`
                         : "Your letters are kept until you record the turn."}
-                  </span>
-                </div>
-                {game.status !== "finalized" && (
+                    </span>
+                  </div>
                   <button
                     className="button primary"
                     disabled={disabled || !draft.placements.length}
@@ -1404,10 +1432,10 @@ export function BoardEditor({
                   >
                     {privateTesting
                       ? "Check test words"
-                      : `Review ${preview?.ok ? `${preview.score} points` : "turn"} →`}
+                      : `Review ${preview?.ok ? pointsLabel(preview.score) : "turn"} →`}
                   </button>
-                )}
-              </div>
+                </div>
+              )
             )}
           </footer>
         )}

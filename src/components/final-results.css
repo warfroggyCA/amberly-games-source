@@ -1,0 +1,340 @@
+/* Results scroll as a record, with the same outcome for the scorer and family viewers. */
+body .app-shell.final-game:not(.game-screen) > main {
+  width: min(100%, 960px);
+  margin: 0 auto;
+  padding: clamp(12px, 3vw, 32px);
+}
+body .app-shell:is(.final-game, .history-result-shell) {
+  & .game-return-navigation {
+    padding: 0;
+    flex: none;
+    gap: 8px;
+    margin: 0 0 14px;
+    justify-content: flex-start;
+  }
+  & .game-return-navigation .button {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+  & .game-heading {
+    margin: 0;
+    padding: 0;
+    min-height: 0;
+  }
+  & .game-heading h1,
+  & .viewer-final-summary h1 {
+    font-size: clamp(1.35rem, 3.4vw, 2.1rem);
+    margin: 0 0 10px;
+    color: var(--forest);
+  }
+  & .final-summary {
+    border-radius: 14px;
+    border: 1px solid var(--theme-line, #d2b779);
+    background: var(--theme-surface-raised, #f1e9d4);
+    color: var(--forest);
+    overflow-wrap: anywhere;
+  }
+  & .winner-banner {
+    margin: 0;
+    padding: 1rem;
+    gap: clamp(12px, 3vw, 30px);
+    background: transparent;
+    border: 0;
+    justify-content: center;
+  }
+  & .winner-banner p {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.35;
+  }
+  & .winner-banner h2 {
+    font-size: clamp(1.7rem, 4.5vw, 3.3rem);
+    margin: 4px 0;
+  }
+  & .winner-banner .winner-portrait {
+    margin-top: 52px;
+  }
+  & .winner-portraits:has(> :nth-child(2)) {
+    max-width: none;
+    gap: 16px;
+  }
+  & .result-scores {
+    display: flex;
+    flex-wrap: wrap;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    gap: 0;
+    font-size: 1rem;
+  }
+  & .result-scores li {
+    display: flex;
+    flex: 1 1 45%;
+    min-width: 0;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 10px 16px;
+    gap: 10px;
+    border-top: 1px solid var(--line);
+    background: var(--theme-surface, #fffcf4);
+  }
+  & .result-scores li:nth-child(even) {
+    border-left: 1px solid var(--line);
+  }
+  & .result-scores strong {
+    font-size: 1.2rem;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+  & .result-record-status,
+  & .result-tiebreak {
+    text-align: center;
+    margin: 0;
+    padding: 9px 12px;
+    font-size: 0.9rem;
+    line-height: 1.35;
+    border-top: 1px solid var(--line);
+  }
+}
+body
+  .app-shell.history-result-shell
+  > main
+  > :is(.game-return-navigation, .viewer-final-summary) {
+  width: min(100%, 900px);
+  margin: 12px auto 0;
+  padding: 0 12px;
+}
+body .app-shell.history-result-shell .viewer-final-summary {
+  flex: none;
+}
+body .app-shell.final-game {
+  & .result-actions,
+  & .game-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 0;
+    margin: 0;
+    justify-content: center;
+  }
+  & .result-actions {
+    margin: 12px auto;
+  }
+  & .game-actions {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  & :is(.game-sound-mute, .scores-open-button) {
+    flex: none;
+    min-width: 46px;
+    width: auto;
+    height: auto;
+  }
+  & .scores-open-button {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 5px;
+    width: auto;
+    padding: 8px 12px;
+  }
+  & .game-notices .family-game-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    column-gap: 1.25rem;
+    margin: 0 auto;
+    padding: 0;
+  }
+  & .game-delete-action {
+    margin-top: 0;
+  }
+  & .game-delete-action,
+  & .game-concerns {
+    max-width: 100%;
+  }
+  & .game-notices .text-button,
+  & .board-controls .text-button {
+    font-size: 0.93rem;
+    min-height: 44px;
+  }
+  & .result-actions :is(.tabletop-tool, .button) {
+    min-height: 44px;
+    font-size: 0.95rem;
+  }
+  & .game-notices .nonstandard-banner {
+    text-align: center;
+    margin: 0 auto;
+  }
+  & .table-area,
+  & .board-workspace {
+    margin: 0;
+    padding: 0;
+  }
+  & .board-editor {
+    width: 100%;
+    max-width: none;
+    margin-inline: auto;
+  }
+  & .board-controls {
+    flex-wrap: wrap;
+    margin: 0;
+    align-items: center;
+    font-size: 1rem;
+    font-weight: 650;
+    padding: 0;
+    background: transparent;
+  }
+  & .board-table > .board-scroll {
+    width: 100%;
+    min-height: 0;
+    overscroll-behavior: auto;
+  }
+  & .board-table.is-zoomed > .board-scroll {
+    max-height: 65svh;
+  }
+  & .board-frame.is-zoomed {
+    width: max(740px, 140%);
+    max-width: none;
+  }
+  & .board-seat-turn,
+  & .board-seat-rack {
+    display: none;
+  }
+  & .board-seat-score {
+    font-size: 1.2rem;
+  }
+  & .board-seat .player-elapsed {
+    font-size: 0.85rem;
+  }
+  & .board-seat strong {
+    font-size: 0.95rem;
+  }
+  & .play-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 820px) {
+  body .app-shell.final-game {
+    & .board-table {
+      width: 100%;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto auto auto;
+      gap: 6px;
+    }
+    & .board-table > .board-scroll {
+      grid-column: 1/-1;
+      max-width: 672px;
+      justify-self: center;
+    }
+    & .board-seat {
+      grid-column: auto;
+      flex-direction: row;
+      justify-self: center;
+      min-width: 0;
+      gap: 6px;
+    }
+    & :is(.board-seat-0, .board-seat-1) {
+      grid-row: 1;
+    }
+    & :is(.board-seat-2, .board-seat-3) {
+      grid-row: 3;
+    }
+    & .board-table:not(:has(.board-seat-0, .board-seat-1)) {
+      row-gap: 0;
+    }
+    & .board-table:not(:has(.board-seat-0)) .board-seat-1,
+    & .board-table:not(:has(.board-seat-1)) .board-seat-0,
+    & .board-table:not(:has(.board-seat-2)) .board-seat-3,
+    & .board-table:not(:has(.board-seat-3)) .board-seat-2 {
+      grid-column: 1/-1;
+    }
+  }
+  body
+    .app-shell:is(.final-game, .history-result-shell)
+    .winner-banner:has(.winner-portraits > :nth-child(2)) {
+    flex-direction: column;
+    text-align: center;
+  }
+}
+@media (max-width: 480px) {
+  body .app-shell:is(.final-game, .history-result-shell) {
+    & .game-return-navigation {
+      gap: 5px;
+    }
+    & .game-return-navigation .button {
+      font-size: 0.875rem;
+      padding-inline: 9px;
+    }
+    & .result-scores li {
+      padding-inline: 10px;
+    }
+  }
+}
+
+body .app-shell.history-result-shell {
+  & .viewer-tools:not(:has(button)) {
+    display: none;
+  }
+  & .viewer-tools {
+    margin-top: 0.65rem;
+    justify-content: center;
+    gap: 0.6rem;
+  }
+  & .spectator-game > .result-share-button {
+    align-self: center;
+    margin-block: 0.8rem;
+  }
+}
+body .app-shell.final-game {
+  & .result-actions .button,
+  & .result-actions .watch-link-button {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+    min-height: 46px;
+  }
+  & .word-buddy-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+  }
+}
+.result-actions:empty {
+  display: none;
+}
+@media (max-width: 480px) {
+  body .app-shell.final-game {
+    & .winner-banner {
+      padding-inline: 12px;
+    }
+    & .result-actions :is(.coaching-launch, .result-share-button) {
+      padding-inline: 10px;
+    }
+    & .game-actions {
+      width: 100%;
+    }
+    & .watch-link-label {
+      display: none;
+    }
+    & .watch-link-button {
+      min-width: 46px;
+      padding: 8px;
+    }
+    & .result-share-button svg {
+      width: 22px;
+    }
+    & .result-actions :is(.tabletop-tool, .button) {
+      font-size: 0.9rem;
+    }
+    & .scores-open-button {
+      padding-inline: 7px;
+    }
+    & .board-controls {
+      gap: 2px;
+    }
+  }
+}

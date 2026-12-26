@@ -53,7 +53,7 @@ test("stale Scrabble entry stays visible and recoverable while other games work"
     .getByRole("textbox", { name: "Type letters on the board" })
     .pressSequentially("CAT");
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   await checkpointed; // Live publication only observes the durable workspace snapshot.
   const changed = applyCommand(

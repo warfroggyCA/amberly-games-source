@@ -565,7 +565,7 @@ function GameStatus({
             : "Viewing only. Another member is the designated scorer."}
         </p>
       )}
-      {access.mode === "practice" && (
+      {access.mode === "practice" && game.status !== "finalized" && (
         <p className="muted">
           Private test · visible only to superadmins. It never counts toward
           records.

@@ -276,11 +276,11 @@ test("a future clock can be explicitly stopped without losing a draft, including
     page.getByText("Timing unavailable", { exact: true }).first(),
   ).toBeVisible();
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   await page.reload();
   await expect(page.getByTestId("cell-J8")).toHaveAccessibleName(
-    "J8 T, 1 points",
+    "J8 T, 1 point",
   );
   await expect(
     page.getByText("Timing unavailable", { exact: true }).first(),
