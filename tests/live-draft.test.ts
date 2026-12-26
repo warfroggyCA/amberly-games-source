@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBoard } from "../src/domain/board";
 import {
   currentLiveDraft,
+  draftCadence,
   isLiveDraftInput,
   type LiveDraft,
   type LiveDraftInput,
@@ -166,4 +167,21 @@ describe("ordered live publisher", () => {
     });
     publisher.stop();
   });
+});
+
+it("backs off only empty reads and resumes immediately for activity, visibility or reconnection", () => {
+  const poll = draftCadence();
+  for (let i = 0; i < 5; i++) {
+    expect(poll.due()).toBe(true);
+    poll.observed(null);
+  }
+  expect(poll.due()).toBe(false);
+  expect(poll.due()).toBe(true);
+  poll.observed(draft());
+  expect(poll.due()).toBe(true);
+  for (let i = 0; i < 5; i++) poll.observed(null);
+  expect(poll.due()).toBe(false);
+  poll.reset();
+  expect(poll.due()).toBe(true);
+  expect(poll.due()).toBe(true);
 });

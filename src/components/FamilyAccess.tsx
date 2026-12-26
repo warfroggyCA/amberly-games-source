@@ -304,7 +304,7 @@ export function FamilyAccess({
             on this device.
           </p>
           <p>Your existing games and profiles are safely saved here.</p>
-          <Link href="/" className="btn primary">
+          <Link href="/" prefetch={false} className="btn primary">
             Continue on this device
           </Link>
         </>

@@ -4,9 +4,7 @@ import { createGame, applyCommand } from "../../src/domain/game";
 import { testLexicon } from "../../src/lib/test-lexicon";
 import type { LiveDraft } from "../../src/lib/live-draft";
 
-test("viewer keeps provisional points separate, reconnects, and clears word selection", async ({
-  page,
-}) => {
+function viewerFixture() {
   const created = createGame({
     id: "viewer-regression",
     players: [
@@ -44,6 +42,13 @@ test("viewer keeps provisional points separate, reconnects, and clears word sele
       },
     ],
   };
+  return game;
+}
+
+test("viewer keeps provisional points separate, reconnects, and clears word selection", async ({
+  page,
+}) => {
+  const game = viewerFixture();
   let draft: LiveDraft | null = {
     gameId: game.id,
     revision: game.revision,
@@ -152,3 +157,44 @@ test("viewer keeps provisional points separate, reconnects, and clears word sele
     page.getByRole("button", { name: /Review turn|Undo last turn|End game/ }),
   ).toHaveCount(0);
 });
+
+for (const source of ["scoreboard", "draft"])
+  test(
+    "an empty access denial from " +
+      source +
+      " removes the board and stops both streams",
+    async ({ page }) => {
+      const game = viewerFixture();
+      let expired = false;
+      let reads = 0;
+      await page.route("**/api/watch**", (route) => {
+        const draft = new URL(route.request().url()).pathname.endsWith(
+          "/draft",
+        );
+        reads++;
+        if (expired && draft === (source === "draft"))
+          return route.fulfill({ status: draft ? 403 : 404, body: "" });
+        return route.fulfill({
+          json: draft
+            ? { revision: game.revision, generation: 1, draft: null }
+            : { game },
+        });
+      });
+      await page.goto(`/watch#${"a".repeat(64)}`);
+      const board = page.getByRole("region", { name: "Live game viewer" });
+      await expect(board).toBeVisible();
+      expired = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(page.getByRole("main").getByRole("alert")).toContainText(
+        "expired or was closed",
+      );
+      await expect(board).toHaveCount(0);
+      await expect(page.getByText("Ada", { exact: true })).toHaveCount(0);
+      const last = reads;
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await page.waitForTimeout(1150);
+      expect(reads).toBe(last);
+    },
+  );

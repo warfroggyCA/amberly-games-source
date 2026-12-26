@@ -4,6 +4,7 @@ import type { GameState } from "../domain/game";
 import type { Draft } from "../lib/preview-store";
 import {
   currentLiveDraft,
+  draftCadence,
   LIVE_DRAFT_POLL_MS,
   type LiveDraft,
   type LiveDraftInput,
@@ -117,8 +118,16 @@ export function useLiveDraft(
     let disposed = false;
     let busy = false;
     let controller: AbortController | undefined;
+    const cadence = draftCadence();
     const load = async () => {
-      if (disposed || busy || document.visibilityState !== "visible") return;
+      if (
+        disposed ||
+        busy ||
+        navigator.onLine === false ||
+        document.visibilityState !== "visible" ||
+        !cadence.due()
+      )
+        return;
       busy = true;
       controller = new AbortController();
       try {
@@ -129,8 +138,11 @@ export function useLiveDraft(
           false,
           controller.signal,
         );
-        if (!disposed && gameRef.current)
-          setIncoming(currentLiveDraft(result.draft, gameRef.current));
+        if (!disposed && gameRef.current) {
+          const current = currentLiveDraft(result.draft, gameRef.current);
+          cadence.observed(current);
+          setIncoming(current);
+        }
       } catch {
         if (!disposed) setIncoming(null);
       } finally {
@@ -139,15 +151,20 @@ export function useLiveDraft(
     };
     void load();
     const timer = setInterval(() => void load(), LIVE_DRAFT_POLL_MS);
-    const visible = () => void load();
+    const visible = () => {
+      cadence.reset();
+      void load();
+    };
+    window.addEventListener("online", visible);
     document.addEventListener("visibilitychange", visible);
     return () => {
       disposed = true;
       controller?.abort();
       clearInterval(timer);
+      window.removeEventListener("online", visible);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [gameId, active, userId, canPublish]);
+  }, [gameId, active, userId, canPublish, revision, generation]);
   useEffect(() => {
     if (!incoming) return;
     const timer = setTimeout(

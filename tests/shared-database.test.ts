@@ -346,7 +346,25 @@ suite("isolated real PostgreSQL shared family repository", () => {
     });
     expect(created.game!.definition.wordBuddy).toBe(true);
     const token = randomBytes(32).toString("hex");
-    await f.mutate({ type: "create-watch-link", gameId: "buddy", token });
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const requestId = randomUUID();
+    const link = {
+      type: "create-watch-link" as const,
+      gameId: "buddy",
+      tokenHash,
+    };
+    await f.mutate(link, f.admin, requestId);
+    expect(await f.mutate(link, f.admin, requestId)).toMatchObject({
+      replayed: true,
+    });
+    await expect(repository.readWatchRefresh(tokenHash)).rejects.toMatchObject({
+      status: 404,
+    });
+    await code(
+      f.mutate({ ...link, tokenHash: "invalid" }),
+      "INVALID_WATCH_TOKEN",
+    );
+    await code(f.mutate({ ...link, token }), "INVALID_REQUEST");
     const initial = await repository.readWatchRefresh(token);
     expect(initial.game).toMatchObject({
       wordBuddy: true,

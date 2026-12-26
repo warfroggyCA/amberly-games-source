@@ -24,6 +24,7 @@ export function FamilyWelcome({
         <header className="family-access-header">
           <Link
             href="/"
+            prefetch={false}
             className="brand family-access-brand"
             aria-label="Amberly Games home"
           >
@@ -42,7 +43,7 @@ export function FamilyWelcome({
           <div className="family-access-body">{children}</div>
         </section>
         <footer className="family-access-footer">
-          <Link href="/" className="family-access-back">
+          <Link href="/" prefetch={false} className="family-access-back">
             ← Games on this device
           </Link>
         </footer>

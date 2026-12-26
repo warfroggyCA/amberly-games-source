@@ -192,3 +192,15 @@
 .spectator-shell .watch-link-label {
   display: none;
 }
+
+.watch-share-confirm {
+  display: grid;
+  gap: 10px;
+}
+.watch-share-confirm p {
+  line-height: 1.5;
+  margin-top: 0;
+}
+.watch-share-confirm .button {
+  min-height: 48px;
+}

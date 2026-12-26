@@ -231,7 +231,10 @@ function validateMutation(input: SharedMutation) {
     "approve-game": ["gameId", "stage", "expectedRevision"],
     "report-protest": ["gameId", "reason", "reportedFor"],
     "resolve-protest": ["gameId", "protestId", "outcome", "reason"],
-    "create-watch-link": ["gameId", "token"],
+    "create-watch-link": [
+      "gameId",
+      Object.hasOwn(op, "tokenHash") ? "tokenHash" : "token",
+    ],
     "revoke-watch-link": ["gameId"],
     "take-over-scoring": ["gameId", "deviceId", "expectedGeneration", "reason"],
     "complete-profile": [
@@ -404,7 +407,8 @@ function validateMutation(input: SharedMutation) {
         "Choose an existing protest and a valid review outcome.",
       );
   } else if (op.type === "create-watch-link") {
-    if (typeof op.token !== "string" || !/^[a-f0-9]{64}$/.test(op.token))
+    const value = Object.hasOwn(op, "tokenHash") ? op.tokenHash : op.token;
+    if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))
       reject("INVALID_WATCH_TOKEN", "Generate a fresh private viewing link.");
   } else if (op.type === "take-over-scoring") {
     if (
@@ -1154,7 +1158,10 @@ export function createSharedRepository(
       const [before] =
         await tx`select active,expires_at,revision from scrabble.watch_links where family_id=${familyId}::uuid and game_id=${op.gameId} for update`;
       if (op.type === "create-watch-link") {
-        const tokenHash = createHash("sha256").update(op.token).digest("hex");
+        const tokenHash =
+          "tokenHash" in op
+            ? op.tokenHash
+            : createHash("sha256").update(op.token).digest("hex");
         await tx`insert into scrabble.watch_links(family_id,game_id,token_hash,created_by,expires_at) values(${familyId}::uuid,${op.gameId},${tokenHash},${actor.userId}::uuid,now()+interval '7 days') on conflict(family_id,game_id) do update set token_hash=excluded.token_hash,created_by=excluded.created_by,expires_at=excluded.expires_at,active=true,revision=scrabble.watch_links.revision+1`;
       } else if (before)
         await tx`update scrabble.watch_links set active=false,revision=revision+1 where family_id=${familyId}::uuid and game_id=${op.gameId}`;
@@ -2502,7 +2509,7 @@ export function createSharedRepository(
       await tx`select set_config('statement_timeout','5000',true)`;
       // Authorization is evaluated even when the client's version matches. The
       // database suppresses unchanged JSON before it crosses the pooler wire.
-      // Drafts have their own one-second read; heartbeats must not resend the board.
+      // Drafts have their own lightweight read; heartbeats must not resend the board.
       const [result] = await tx`with snapshot as materialized (
         select scrabble.read_watch(${hash}) state
       ), versioned as (select state,md5((state - 'liveDraft')::text) version from snapshot)

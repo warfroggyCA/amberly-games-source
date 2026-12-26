@@ -3,6 +3,30 @@ import type { Placement } from "../domain/types";
 
 export const LIVE_DRAFT_TTL_MS = 12_000;
 export const LIVE_DRAFT_POLL_MS = 1_000;
+/** Keep active placement feedback at one second. After five empty reads,
+ * skip alternate draft-only ticks until a tile, a new turn or a reconnect. */
+export function draftCadence() {
+  let empty = 0;
+  let skip = false;
+  return {
+    due() {
+      if (empty < 5) return true;
+      skip = !skip;
+      return !skip;
+    },
+    observed(draft: LiveDraft | null) {
+      if (draft) {
+        empty = 0;
+        skip = false;
+      } else empty++;
+    },
+    reset() {
+      empty = 0;
+      skip = false;
+    },
+  };
+}
+
 export type LiveDraft = {
   gameId: string;
   revision: number;

@@ -99,7 +99,22 @@ export async function familyRequest<T>(
 }
 function download(value: unknown, filename: string) {
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
+    new Blob(
+      [
+        JSON.stringify(
+          value,
+          function (key, item) {
+            // A legacy pending link may contain its live bearer. Keep the
+            // retry request intact on this device, never in a portable export.
+            return key === "token" && this?.type === "create-watch-link"
+              ? "[private viewing link removed]"
+              : item;
+          },
+          2,
+        ),
+      ],
+      { type: "application/json" },
+    ),
   );
   const link = document.createElement("a");
   link.href = url;
@@ -1668,7 +1683,13 @@ export function createSharedStore(userId: string): SharedScorerStore {
           );
         await save({ ...workspace, pending });
         await send(workspace.pending!);
-        install(await sharedRequest("/api/family"), true, true);
+        // A link acknowledgement changes no fields in SharedState. A second,
+        // failed read here used to hide an already committed link.
+        if (
+          operation.type !== "create-watch-link" &&
+          operation.type !== "revoke-watch-link"
+        )
+          install(await sharedRequest("/api/family"), true, true);
       }),
     takeOver: (gameId, reason) => {
       const access = snapshot.shared?.gameAccess[gameId];
