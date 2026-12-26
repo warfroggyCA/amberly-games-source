@@ -2,6 +2,15 @@
 
 The public app is **Amberly Games** at https://amberly-games.vercel.app/family.
 
+## Combined family release candidate — December 26
+
+The [workflow map](family-game-workflows.md) covers Gym history and recovery,
+shared entry, both scorers, viewer links, Word Buddy, coaching, final results
+and records. The [release guide](releasing.md) covers compatibility and rollback.
+The [measurements](draft-and-selected-refresh.md) use isolated workloads.
+This entry describes the source. Use the protected verification run, merge
+commit and Vercel deployment record to determine what actually went live.
+
 ## Record Book and gameplay follow-ups — October 4
 
 PR32/PR33 delivered the full approved Record Book and Scrabble presentation update. PR34 added the central Begin play panel, two-stage owner Quit and per-game/device sound preference. PR34 is published at the canonical address: source `9041d0adf558b61ed0d1380637c04ccb55a57f7f`, READY deployment `dpl_ECnM3EVdFk9JxSdfYTrDh6E4qQDf`, normal merge `32d133f740ba1c5c3e164fe9033bd726964f9a6b` (identical tree). [All 18 exact-head CI jobs passed](https://github.com/warfroggyCA/amberly-games-source/actions/runs/37212529119), independent review and the clean release gate passed, and the user approved deployment once ready. Local verification: 1,028 unit, 125 isolated database, one integrated and 565 browser passes, with 127 unit and 47 existing browser skips. Lint retains the existing gridcell warning.

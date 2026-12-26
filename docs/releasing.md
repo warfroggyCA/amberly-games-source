@@ -7,6 +7,31 @@
 5. Deploy the reviewed commit to the existing Vercel project using the existing approved process. Preserve required private word sources for the build; do not change auth configuration or apply migrations as a side effect. Record the commit, deployment ID, URL, verification run and promotion time.
 6. Verify the deployed revision and shared signed-in read paths; check a private spectator view. Do not create test scores in real family games. Physical iPhone/iPad acceptance remains a separate check when viewport, keyboard or installed-app behavior changes.
 
+## Combined family release
+
+Trace the affected owners and readers using the [workflow map](family-game-workflows.md).
+This batch requires the existing schema through the clock recovery capability.
+No migration, data conversion, provider setting or new secret accompanies it.
+Verify the configured dictionary inputs and existing feature flags. Run the
+Word Buddy and coaching fallback rehearsals separately. Each replaces the build
+directory. Rebuild with normal features for the main tests and deployment.
+
+Roll out the client and server together. Reload existing tabs deliberately after
+retained work has synced. Do not clear local storage to resolve a version mismatch.
+
+- Check the [viewer link format](live-preview.md). Older servers may reject new
+  verifier-only requests. Preserve the compatible handler and the readers for
+  already queued operations, including removals without a scorer generation.
+- Check [Crokinole receipts](draft-and-selected-refresh.md). Preserve the reader
+  for both full and compact responses and the current-scorer check for drafts.
+- Keep the journal, private Gym history and reference readers documented below.
+  Prefer a forward fix if a prior deployment lacks a required reader. Preserve
+  the prior Ready deployment until production checks are complete.
+- Identify the live deployment by project, source revision and canonical alias.
+  Use anonymous read-only checks for entry, sign-in status and the viewer shell.
+  A signed-in session, a valid private link and physical devices require separate
+  evidence. Do not issue a real link or create a real game to manufacture it.
+
 ## Parallel verification
 
 `Verify` runs the code, database and integrated checks alongside four browser profiles: desktop Chromium, iPhone WebKit, iPad WebKit and landscape iPhone WebKit. Each profile is split into four Playwright shards on independent runners (16 browser jobs). With `fullyParallel: true`, Playwright distributes individual tests across those shards; every test still runs in every applicable profile. Each runner uses one worker to avoid CPU contention, restores the pinned private inputs and builds locally. No build or word-input artifacts are shared between jobs; only the existing npm download cache and failure evidence are retained. Failure artifacts include both profile and shard so parallel uploads cannot collide. Browser failures do not cancel other shards, so one run collects all results.
