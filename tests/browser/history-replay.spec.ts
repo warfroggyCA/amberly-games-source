@@ -347,3 +347,66 @@ test("replay clears on a dropped connection and resumes after an authorized retr
   await expect(page.getByRole("slider")).toHaveValue("1");
   expect(f.writes).toEqual([]);
 });
+
+test("a final score concern explains its effect, keeps the reason during save and recovers after a rejection", async ({
+  page,
+}) => {
+  const fixture = await setup(page);
+  await page.goto("/family/history");
+  await page
+    .locator(".hub-recent-game")
+    .filter({ hasText: "scrabble" })
+    .click();
+  await page
+    .getByRole("button", { name: "Open game menu", exact: true })
+    .click();
+  const open = page.getByRole("button", {
+    name: "Report a concern",
+    exact: true,
+  });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Report a game concern" });
+  await expect(dialog).toContainText("Final scores stay locked");
+  await expect(dialog).toContainText("out of records");
+  await expect(dialog).not.toContainText("Scoring can continue");
+  const reason = dialog.getByRole("textbox", { name: "What needs reviewing?" });
+  await reason.fill("The last tile was a blank.");
+  let release!: () => void;
+  const pending = new Promise<void>((done) => {
+    release = done;
+  });
+  let posts = 0;
+  await page.route("**/api/family", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts++;
+    expect(route.request().postDataJSON().operation).toMatchObject({
+      type: "report-protest",
+      gameId: fixture.game.id,
+      reason: "The last tile was a blank.",
+    });
+    await pending;
+    await route.fulfill({
+      status: 409,
+      json: {
+        error: "Please review the game before trying again.",
+        code: "REVISION_CONFLICT",
+      },
+    });
+  });
+  await dialog.getByRole("button", { name: "Submit concern" }).click();
+  try {
+    await expect(
+      dialog.getByRole("button", { name: "Close dialog" }),
+    ).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(reason).toHaveValue("The last tile was a blank.");
+  } finally {
+    release();
+  }
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(reason).toHaveValue("The last tile was a blank.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posts).toBe(1);
+});

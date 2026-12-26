@@ -679,8 +679,9 @@ function FamilyAdmin({
             : "Amberly access"
       }
       className={editing ? "member-permissions-dialog" : ""}
+      dismissible={!working}
       onClose={() => {
-        if (!working) onClose();
+        if (!ref.current) onClose();
       }}
       wide
     >

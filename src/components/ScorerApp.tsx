@@ -2364,6 +2364,7 @@ export function ScorerApp({
       )}
       {(table?.type === "end" || table?.type === "assist") && (
         <Ending
+          shared={shared}
           game={table.game}
           mode={table.type}
           busy={busy}
@@ -2790,6 +2791,7 @@ function GameList({
   );
 }
 function Ending({
+  shared,
   game,
   mode,
   busy,
@@ -2803,6 +2805,7 @@ function Ending({
   setInput,
   onAction,
 }: {
+  shared: boolean;
   game: GameState;
   mode: "end" | "assist";
   busy: boolean;
@@ -2991,6 +2994,8 @@ function Ending({
                   "Tied final scores go to the higher score before adjustments. "}
                 Confirming locks these scores. Return to the game to check a
                 turn first.
+                {shared &&
+                  " Later, choose Report a concern in the game menu to flag a mistake for review."}
               </p>
             </>
           )}
