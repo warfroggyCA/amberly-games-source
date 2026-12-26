@@ -43,6 +43,7 @@ export type CrokinoleSnapshot = {
   pending: boolean;
   error: string | null;
   storageError: boolean;
+  draftWrites: number;
   recoveryNeeded: boolean;
   accessLost: boolean;
   displaced: boolean;
@@ -60,6 +61,7 @@ const initial = (): CrokinoleSnapshot => ({
   pending: false,
   error: null,
   storageError: false,
+  draftWrites: 0,
   recoveryNeeded: false,
   accessLost: false,
   displaced: false,
@@ -706,13 +708,15 @@ export function createCrokinoleStore(
         },
       },
     };
-    publish({ drafts: workspace.drafts });
+    publish({ drafts: workspace.drafts, draftWrites: state.draftWrites + 1 });
     void checkpoint(workspace)
       .then(() => {
-        publish({ storageError: false });
+        const recovered = state.storageError;
+        publish({ storageError: false, ...(recovered ? { error: null } : {}) });
         schedule(gameId);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => publish({ draftWrites: state.draftWrites - 1 }));
   }
   async function applyResult(
     result: CrokinoleMutationResult,
@@ -917,9 +921,15 @@ export function createCrokinoleStore(
     }
   }
   async function syncDraft(gameId: string) {
+    // A debounce can expire while a refresh is reading the game. Use the
+    // reconciled entry and scoring rights after that read.
+    if (refreshDone) await refreshDone;
     if (
       working ||
       network ||
+      closed ||
+      !state.access[gameId]?.canScore ||
+      !state.creationEnabled ||
       workspace.pending ||
       state.conflicts[gameId] ||
       state.displaced ||
@@ -1136,14 +1146,23 @@ export function createCrokinoleStore(
           "Your latest entry has not been saved on this device. Retry before leaving.",
         );
     },
-    async retry() {
+    async retry(gameId?: string) {
+      if (refreshDone) await refreshDone;
       if (working || network || revoked || closed || state.displaced) return;
       working = true;
       publish({ busy: true });
       try {
         await checkpoint(workspace);
-        publish({ storageError: false });
+        publish({ storageError: false, error: null });
         await sendPending();
+        // A failed checkpoint can precede the debounce, leaving only a
+        // retained local entry. Never initiate a scoring command on retry.
+        if (
+          gameId &&
+          workspace.drafts[gameId]?.dirty &&
+          !pausedSync.has(gameId)
+        )
+          schedule(gameId);
       } finally {
         working = false;
         publish({ busy: false });

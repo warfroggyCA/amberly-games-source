@@ -436,3 +436,45 @@ test("paused Crokinole keeps saved matches readable and disables direct-route wr
   ).toBeDisabled();
   expect(fixture.shared.games).toHaveLength(1);
 });
+
+test("interrupted entry lets the scorer exit, retry the same draft and continue", async ({
+  page,
+}) => {
+  await installFixture(page);
+  await page.goto("/family/crokinole/new");
+  await page.getByRole("button", { name: "Start game", exact: true }).click();
+  await page.getByRole("button", { name: "Add Round 1", exact: true }).click();
+  const attempts: string[] = [];
+  await page.route("**/api/family/crokinole*", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const command = request.postDataJSON();
+      if (command.operation.type === "save-draft") {
+        attempts.push(command.requestId);
+        if (attempts.length === 1) return route.abort();
+      }
+    }
+    await route.fallback();
+  });
+  const score = page.getByLabel("Doug round total", { exact: true });
+  await score.fill("65");
+  const close = page.getByRole("button", {
+    name: "Close to review",
+    exact: true,
+  });
+  await expect(close).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save round", exact: true }),
+  ).toBeDisabled();
+  await close.click();
+  await page
+    .getByRole("button", { name: "Retry saved action", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Continue entry", exact: true })
+    .click();
+  await expect(score).toHaveValue("65");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toBeTruthy();
+  expect(attempts[1]).toBe(attempts[0]);
+});

@@ -817,6 +817,9 @@ body .app-shell.spectator-shell .spectator-seat:not(.is-current, .is-selected) {
 body .app-shell:is(.game-screen, .spectator-shell) > header.site-header {
   & > .game-return-navigation {
     display: flex;
+    width: auto;
+    margin: 0;
+    flex-wrap: nowrap;
     padding: 0;
     gap: 0;
     flex: none;
@@ -897,5 +900,69 @@ body .app-shell:is(.game-screen, .spectator-shell) > header.site-header {
     .table-area:has(.word-buddy-private)
     .turn-actions:not(:has(.tabletop-tool)) {
     background: transparent;
+  }
+}
+
+/* Keep navigation and letter tools usable while a device or network
+   message is visible. The header already occupies both top corners. */
+@media (min-width: 521px) and (max-height: 520px) {
+  body
+    .app-shell.game-screen:not(.keyboard-open):has(
+      > main > :is(.inline-message, .error-banner)
+    ) {
+    & > main > :is(.inline-message, .error-banner) {
+      order: 1;
+      margin: 4px 0 0;
+    }
+    & .table-area > .turn-actions .table-status {
+      position: static;
+      width: auto;
+      max-width: 92px;
+      flex: 0 1 auto;
+      padding: 0;
+      font-size: 11px;
+    }
+    & .board-table .board-seat .avatar {
+      display: none;
+    }
+    &:has(> main > .draft-save-error)
+      .table-area
+      > .turn-actions
+      .table-status
+      .save-state {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+  }
+}
+@media (min-width: 521px) and (max-height: 390px) {
+  body .app-shell.game-screen:not(.keyboard-open) {
+    /* Five rows share the left edge with navigation and save status. */
+    --entry-tool-height: clamp(
+      34px,
+      calc((100dvh - var(--game-bottom-clearance) - 118px) / 5),
+      44px
+    );
+    &:has(> main > :is(.inline-message, .error-banner)) {
+      --entry-tool-height: clamp(
+        32px,
+        calc((100dvh - var(--game-bottom-clearance) - 135px) / 5),
+        44px
+      );
+    }
+    & .persistent-entry-bar {
+      grid-auto-rows: var(--entry-tool-height);
+      gap: 2px;
+      padding-block: 0;
+      & button.tabletop-tool,
+      & .entry-review-button {
+        height: var(--entry-tool-height);
+        min-height: 0;
+        padding-block: 2px;
+      }
+    }
   }
 }

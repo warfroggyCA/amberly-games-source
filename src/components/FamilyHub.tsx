@@ -18,6 +18,7 @@ import {
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createCrokinoleStore } from "../lib/crokinole-store";
+import { crokinoleSaveStatus } from "../lib/save-status";
 import {
   familyRequest,
   FamilyRequestError,
@@ -121,6 +122,19 @@ export function FamilyHub({
   const access = gameId ? state.access[gameId] : undefined;
   const draft = gameId ? state.drafts[gameId] : undefined;
   const locked = state.busy || state.pending || state.displaced || working;
+  const canScore =
+    state.creationEnabled &&
+    !!access?.canScore &&
+    hasPermission(shared.member, "scoreGames") &&
+    !state.displaced;
+  const saveStatus = crokinoleSaveStatus(state, gameId, canScore);
+  const entryIssue = state.storageError
+    ? "Device save failed. Close this panel and choose Retry storage. Keep this page open."
+    : state.pending && !state.busy
+      ? "Save interrupted. Close this panel and choose Retry saved action."
+      : gameId && state.conflicts[gameId]
+        ? "Another entry is available. Close this panel and choose which draft to keep."
+        : null;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -162,7 +176,8 @@ export function FamilyHub({
   }, [store, signOutGuardRef]);
   useEffect(() => {
     const protect = (e: BeforeUnloadEvent) => {
-      if (store.getSnapshot().storageError) {
+      const current = store.getSnapshot();
+      if (current.storageError || current.draftWrites > 0) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -311,20 +326,29 @@ export function FamilyHub({
           </div>
         </Modal>
       )}
-      {state.pending && (
-        <div className="crokinole-notice" role="status">
-          A saved action is waiting for confirmation. Retrying cannot duplicate
-          its score.{" "}
-          <button
-            className="button light"
-            disabled={state.busy}
-            onClick={() => void store.retry().catch((e) => setError(e.message))}
-          >
-            Retry saved action
-          </button>
-        </div>
-      )}
-      {state.storageError && (
+      {state.pending &&
+        !state.storageError &&
+        !state.busy &&
+        !state.displaced &&
+        !state.accessLost && (
+          <div className="crokinole-notice" role="status">
+            A saved action is waiting for confirmation. Retrying cannot
+            duplicate its score.{" "}
+            <button
+              className="button light"
+              disabled={state.busy}
+              onClick={() =>
+                void store
+                  .retry(gameId)
+                  .then(() => setError(""))
+                  .catch((e) => setError(e.message))
+              }
+            >
+              Retry saved action
+            </button>
+          </div>
+        )}
+      {state.storageError && !state.displaced && !state.accessLost && (
         <div className="crokinole-notice">
           Your latest entry has not been saved on this device. Keep this page
           open.{" "}
@@ -346,7 +370,12 @@ export function FamilyHub({
           </button>
           <button
             className="button light"
-            onClick={() => void store.retry().catch((e) => setError(e.message))}
+            onClick={() =>
+              void store
+                .retry(gameId)
+                .then(() => setError(""))
+                .catch((e) => setError(e.message))
+            }
           >
             Retry storage
           </button>
@@ -423,11 +452,7 @@ export function FamilyHub({
       >
         {isCrokinole && (
           <span className="crokinole-save-status" role="status">
-            {state.pending
-              ? "Waiting to confirm save"
-              : draft?.dirty
-                ? "Unfinished entry"
-                : "Saved"}
+            {saveStatus}
           </span>
         )}
       </AmberlyHeader>
@@ -632,12 +657,7 @@ export function FamilyHub({
               )}
               palette={state.palette?.colours ?? []}
               match={game}
-              canScore={
-                state.creationEnabled &&
-                !!access?.canScore &&
-                hasPermission(shared.member, "scoreGames") &&
-                !state.displaced
-              }
+              canScore={canScore}
               canCreate={
                 state.creationEnabled &&
                 hasPermission(shared.member, "startGames") &&
@@ -649,14 +669,9 @@ export function FamilyHub({
               }
               canPractice={shared.member.role === "superadmin"}
               busy={locked}
-              saveStatus={
-                state.pending
-                  ? "Waiting to confirm save"
-                  : draft?.dirty
-                    ? "Unfinished entry"
-                    : "Saved"
-              }
-              draft={draft ?? null}
+              saveStatus={saveStatus}
+              entryIssue={entryIssue}
+              draft={canScore ? (draft ?? null) : null}
               onDraftChange={(entry) => {
                 if (gameId) store.setDraft(gameId, entry);
               }}
@@ -1240,8 +1255,9 @@ export function FamilyHub({
       {action && (
         <Modal
           title={action.title}
+          dismissible={!working && !state.busy}
           onClose={() => {
-            if (!locked) setAction(null);
+            if (!working && !state.busy) setAction(null);
           }}
         >
           <p>{action.message}</p>

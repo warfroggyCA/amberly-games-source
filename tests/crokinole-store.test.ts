@@ -1004,3 +1004,78 @@ it("clears conditional game hints after a mutation and never exposes a revoked c
   expect(s.getSnapshot().accessLost).toBe(true);
   expect(s.getSnapshot().games).toEqual([]);
 });
+
+it("retrying failed device storage clears the warning and resumes a draft without a round", async () => {
+  const s = store();
+  await s.load("game");
+  const fail = vi
+    .spyOn(IDBObjectStore.prototype, "put")
+    .mockImplementation(() => {
+      throw new DOMException("Test quota", "QuotaExceededError");
+    });
+  s.setDraft("game", { values: { a: "65" }, editingRoundId: null });
+  await expect(s.flush()).rejects.toThrow(/saved/);
+  expect(s.getSnapshot().storageError).toBe(true);
+  expect(s.getSnapshot().drafts.game.values.a).toBe("65");
+  expect(request.mock.calls.filter((c) => c[1])).toHaveLength(0);
+  fail.mockRestore();
+  request.mockResolvedValue({
+    draft: {
+      revision: 1,
+      baseRevision: 0,
+      generation: 1,
+      values: { a: "65" },
+      editingRoundId: null,
+    },
+  });
+  await s.retry("game");
+  expect(s.getSnapshot().storageError).toBe(false);
+  expect(s.getSnapshot().error).toBeNull();
+  await vi.waitFor(
+    () => expect(s.getSnapshot().drafts.game.dirty).toBe(false),
+    { timeout: 2000 },
+  );
+  expect(
+    request.mock.calls.filter((c) => c[1]).map((c) => c[1].operation.type),
+  ).toEqual(["save-draft"]);
+  expect(s.getSnapshot().games[0].rounds).toHaveLength(0);
+});
+it.each([true, false])(
+  "a draft due during refresh rechecks access after the read, allowed=%s",
+  async (canScore) => {
+    const s = store();
+    await s.load("game");
+    const incoming = state();
+    incoming.access.game.canScore = canScore;
+    let resolve!: (value: typeof incoming) => void;
+    const gate = new Promise<typeof incoming>((r) => {
+      resolve = r;
+    });
+    request.mockImplementation(async (_path: string, mutation?: unknown) =>
+      mutation
+        ? {
+            draft: {
+              revision: 1,
+              baseRevision: 0,
+              generation: 1,
+              values: { a: "65" },
+              editingRoundId: null,
+            },
+          }
+        : gate,
+    );
+    const reading = s.refresh("game");
+    s.setDraft("game", { values: { a: "65" }, editingRoundId: null });
+    await s.flush();
+    const saving = s.syncDraft("game");
+    expect(request.mock.calls.filter((c) => c[1])).toHaveLength(0);
+    resolve(incoming);
+    await Promise.all([reading, saving]);
+    expect(
+      request.mock.calls.filter((c) => c[1]).map((c) => c[1].operation.type),
+    ).toEqual(canScore ? ["save-draft"] : []);
+    expect(s.getSnapshot().drafts.game?.dirty).toBe(
+      canScore ? false : undefined,
+    );
+  },
+);

@@ -45,6 +45,7 @@ export type CrokinoleAppProps = {
   canPractice: boolean;
   busy: boolean;
   saveStatus?: string;
+  entryIssue?: string | null;
   draft: CrokinoleUiDraft | null;
   onDraftChange: (draft: CrokinoleUiDraft) => void;
   onCreate: (definition: CrokinoleDefinition) => Promise<void>;
@@ -82,7 +83,19 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
   const reasonRef = useRef("");
   const matrix = useRef<HTMLDivElement>(null);
   const previousRoundCount = useRef(-1);
-  const pending = working || busy;
+  const needsRecovery = !!props.entryIssue;
+  const pending = working || busy || needsRecovery;
+  // An interrupted command must allow closing the editor to reach recovery.
+  const canDismiss = !working && (!busy || needsRecovery);
+  const entryStatus = needsRecovery ? (
+    <p className="crokinole-error" role="alert">
+      {props.entryIssue}
+    </p>
+  ) : props.saveStatus ? (
+    <span className="crokinole-save-status" role="status">
+      {props.saveStatus}
+    </span>
+  ) : null;
   const participants = match?.definition.participants ?? [];
   const editing = match?.rounds.find((r) => r.id === draft?.editingRoundId);
   const values = Object.fromEntries(
@@ -860,12 +873,13 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
               : `Round ${match.rounds.length + 1}`
           }
           onClose={() => {
-            if (!pending) setEntryOpen(false);
+            if (canDismiss) setEntryOpen(false);
           }}
-          dismissible={!pending}
+          dismissible={canDismiss}
           className="crokinole-dialog crokinole-entry-dialog"
         >
           <div className="crokinole-entry-body">
+            {entryStatus}
             <p className="crokinole-subtitle">
               {match.definition.scoringMode === "net_winner_only"
                 ? "Enter only the winner’s net points after cancelling pieces on the board. Everyone else stays at zero. For a tie, save all zeros."
@@ -987,14 +1001,18 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
               disabled={!valid || pending}
               onClick={() => void saveRound()}
             >
-              {pending ? "Saving…" : editing ? "Save correction" : "Save round"}
+              {pending && !needsRecovery
+                ? "Saving…"
+                : editing
+                  ? "Save correction"
+                  : "Save round"}
             </button>
             <button
               className="button light"
-              disabled={pending}
+              disabled={!canDismiss}
               onClick={() => setEntryOpen(false)}
             >
-              Keep draft & close
+              {needsRecovery ? "Close to review" : "Keep draft & close"}
             </button>
             <button
               className="text-button"
@@ -1020,12 +1038,13 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
       {confirmation && (
         <Modal
           title={confirmation.title}
-          dismissible={!pending}
+          dismissible={canDismiss}
           onClose={() => {
-            if (!pending) setConfirmation(null);
+            if (canDismiss) setConfirmation(null);
           }}
           className="crokinole-dialog"
         >
+          {needsRecovery && entryStatus}
           <p className="crokinole-subtitle">{confirmation.message}</p>
           {confirmation.reasonRequired && (
             <label className="crokinole-field">
@@ -1049,7 +1068,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
           <div className="crokinole-actions">
             <button
               className="button light"
-              disabled={pending}
+              disabled={!canDismiss}
               onClick={() => setConfirmation(null)}
             >
               Cancel
@@ -1061,7 +1080,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
               }
               onClick={() => void run(confirmation.run, "Change saved.")}
             >
-              {pending ? "Saving…" : confirmation.action}
+              {pending && !needsRecovery ? "Saving…" : confirmation.action}
             </button>
           </div>
         </Modal>

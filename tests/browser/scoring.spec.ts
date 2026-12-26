@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-async function startGame(page: Page, begin = true) {
+async function startGame(page: Page, begin = true, wordBuddy = false) {
   await page.goto("/");
   await page.getByRole("button", { name: /New preview game/ }).click();
   for (const [name, seat] of [
@@ -20,6 +20,8 @@ async function startGame(page: Page, begin = true) {
     }
   }
   await page.getByLabel("Who plays first?").selectOption({ label: "Ada" });
+  if (wordBuddy)
+    await page.getByRole("checkbox", { name: /Word Buddy/ }).check();
   await page.getByRole("button", { name: "Start game", exact: true }).click();
   await expect(
     page.getByRole("grid", { name: "Scrabble board, 15 by 15" }),
@@ -526,4 +528,34 @@ test("a keyboard can start, move and resume after clearing without a pointer", a
   await page.keyboard.type("DOG");
   await expect(page.locator(".square.fresh")).toHaveCount(3);
   await expect(start).toHaveAccessibleName(/^H8 D/);
+});
+
+test("local Word Buddy promotes a legal test into a saved draft and waits for Record", async ({
+  page,
+}) => {
+  await startGame(page, true, true);
+  await page.getByRole("button", { name: "Test words", exact: true }).click();
+  await page.getByTestId("cell-H8").click();
+  await page.locator(".board-input").fill("CAT");
+  await page
+    .getByRole("button", { name: "Use this play", exact: true })
+    .click();
+  const confirm = page.getByRole("button", {
+    name: "Use as scoring draft",
+    exact: true,
+  });
+  await confirm.click();
+  await expect(
+    page.getByRole("button", { name: "Test words", exact: true }),
+  ).toBeEnabled();
+  await expect(page.locator(".save-state")).toHaveText("Saved on this device");
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Return to game", exact: true })
+    .click();
+  await expect(page.locator(".square.fresh")).toHaveCount(3);
+  await review(page, 10);
+  await expect(
+    page.getByLabel("Ada, 10 points", { exact: true }),
+  ).toBeVisible();
 });

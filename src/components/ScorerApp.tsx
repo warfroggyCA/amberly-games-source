@@ -92,6 +92,8 @@ import { PlayerAvatar } from "./PlayerAvatar";
 import { TabletopIcon } from "./TabletopIcon";
 import { CountCheck, CountCorrectionHistory } from "./CountCheck";
 import { DraftConflictNotice } from "./DraftConflictNotice";
+import { useScoringDraft } from "./useScoringDraft";
+import { scrabbleSaveStatus } from "../lib/save-status";
 
 type View = "Home" | "Play" | "Records" | "History" | "Players";
 type CorrectionBasis = {
@@ -382,6 +384,9 @@ export function ScorerApp({
     if (target?.pendingEnd && !target.assistance) openEnding(target);
   }
   function goHome() {
+    leaveBoard(home);
+  }
+  function home() {
     if (onHome) {
       onHome();
       return;
@@ -587,10 +592,34 @@ export function ScorerApp({
       controller.current = null;
     }
   }
-  const hasDraft = game
-    ? !!state.data.drafts[game.id]?.placements.length
-    : false;
   const readOnly = !!game && shared && !store.canScore?.(game.id);
+  const draftWrite = useScoringDraft(
+    store,
+    game,
+    liveContext?.generation,
+    !readOnly,
+  );
+  const hasDraft =
+    !!draftWrite.active ||
+    !!(game && state.data.drafts[game.id]?.placements.length);
+  const [leaveWithDraft, setLeaveWithDraft] = useState<{
+    go: () => void;
+  } | null>(null);
+  // Let a quick Home tap wait for the current device write. Never navigate
+  // automatically after a failed save or if typing continued while waiting.
+  function leaveBoard(go: () => void) {
+    if (!draftWrite.active) {
+      go();
+      return;
+    }
+    if (draftWrite.active.phase === "blocked") {
+      setLeaveWithDraft({ go });
+      return;
+    }
+    void draftWrite.settled().then((saved) => {
+      if (saved) go();
+    });
+  }
   function openTurn(turn: GameTurn) {
     if (!game) return;
     const access = state.shared?.gameAccess[game.id];
@@ -742,7 +771,7 @@ export function ScorerApp({
         <>
           <TurnClock
             game={game}
-            disabled={busy || running || readOnly}
+            disabled={busy || running || readOnly || !!draftWrite.active}
             onStart={freshGame || readOnly ? undefined : startClock}
           />
           <button
@@ -783,7 +812,7 @@ export function ScorerApp({
             className="tabletop-tool"
             aria-label={game.status === "paused" ? "Resume game" : "Pause game"}
             title={game.status === "paused" ? "Resume game" : "Pause game"}
-            disabled={busy || running || readOnly}
+            disabled={busy || running || readOnly || !!draftWrite.active}
             onClick={() =>
               void execute({
                 type: game.status === "paused" ? "resume" : "pause",
@@ -822,21 +851,13 @@ export function ScorerApp({
             </strong>
           )}
           <span className="save-state" role="status">
-            {state.error
-              ? state.unresolved
-                ? "Save awaiting confirmation"
-                : "Review the message above"
-              : state.pending
-                ? shared
-                  ? "Saving to family history…"
-                  : "Saving on this device…"
-                : shared
-                  ? game.status === "paused"
-                    ? "Game paused · saved"
-                    : livePreview.connectionFailed
-                      ? "Saved · reconnecting viewers"
-                      : "Saved · live draft"
-                  : "Saved on this device"}
+            {scrabbleSaveStatus(state, game.id, {
+              shared,
+              paused: game.status === "paused",
+              draft: hasDraft,
+              writing: draftWrite.active?.phase,
+              reconnecting: livePreview.connectionFailed,
+            })}
           </span>
         </div>
       )}
@@ -883,7 +904,7 @@ export function ScorerApp({
           className="tabletop-tool tabletop-end-game"
           aria-label="End game"
           title="End game"
-          disabled={busy || running || readOnly}
+          disabled={busy || running || readOnly || !!draftWrite.active}
           onClick={() => openEnding()}
         >
           <TabletopIcon name="finish" />
@@ -915,7 +936,7 @@ export function ScorerApp({
             <AmberlyNavigation
               onNavigate={(path) => {
                 setModal(null);
-                onNavigate(path);
+                leaveBoard(() => onNavigate(path));
               }}
             />
           )}
@@ -933,8 +954,10 @@ export function ScorerApp({
                 aria-current={view === item ? "page" : undefined}
                 onClick={() => {
                   setModal(null);
-                  if (item === "Home" && onHome) onHome();
-                  else setView(item);
+                  leaveBoard(() => {
+                    if (item === "Home" && onHome) onHome();
+                    else setView(item);
+                  });
                 }}
               >
                 <TabletopIcon
@@ -1014,7 +1037,7 @@ export function ScorerApp({
               {!readOnly && game.status !== "finalized" && (
                 <button
                   className="button light tabletop-end-game"
-                  disabled={busy || running}
+                  disabled={busy || running || !!draftWrite.active}
                   onClick={() => openEnding()}
                 >
                   <TabletopIcon name="finish" />
@@ -1102,9 +1125,11 @@ export function ScorerApp({
           className="button light"
           onClick={() => {
             setPanelOpen(false);
-            if (returnView) setView(returnView);
-            else if (onNavigate) onNavigate("/family/history");
-            else setView("History");
+            leaveBoard(() => {
+              if (returnView) setView(returnView);
+              else if (onNavigate) onNavigate("/family/history");
+              else setView("History");
+            });
           }}
         >
           <span aria-hidden="true">←</span>{" "}
@@ -1339,7 +1364,50 @@ export function ScorerApp({
             {notice}
           </p>
         )}
-        {(error || state.error) && (
+        {draftWrite.active?.phase === "blocked" && (
+          <div className="error-banner draft-save-error" role="alert">
+            <span>Draft not saved. Keep this page open.</span>
+            <button
+              className="button light"
+              onClick={() => {
+                if (draftWrite.active)
+                  void draftWrite.save(draftWrite.active.draft);
+              }}
+            >
+              Retry draft save
+            </button>
+          </div>
+        )}
+        {leaveWithDraft && (
+          <Modal
+            title="Leave without saving?"
+            onClose={() => setLeaveWithDraft(null)}
+          >
+            <p>
+              The latest entry couldn’t be saved on this device. Leaving will
+              lose those changes. Recorded turns are safe.
+            </p>
+            <div className="dialog-actions">
+              <button
+                className="button light"
+                onClick={() => setLeaveWithDraft(null)}
+              >
+                Keep editing
+              </button>
+              <button
+                className="button danger"
+                onClick={() => {
+                  setLeaveWithDraft(null);
+                  draftWrite.forget();
+                  leaveWithDraft.go();
+                }}
+              >
+                Leave without saving
+              </button>
+            </div>
+          </Modal>
+        )}
+        {(error || (state.error && draftWrite.active?.phase !== "blocked")) && (
           <div className="error-banner" role="alert">
             <span>{error ?? state.error}</span>
             {error && (
@@ -1791,6 +1859,7 @@ export function ScorerApp({
                       <Editor
                         key={game.definition.wordBuddy ? buddyKey : game.id}
                         initiallyParked={buddyHeld}
+                        scoringDraftPending={!!draftWrite.active}
                         sharedGame={shared}
                         onHold={(hold: boolean) => {
                           setBuddyHold(writeWordBuddyHold(buddyScope, hold));
@@ -1819,7 +1888,10 @@ export function ScorerApp({
                                 busyRef.current ||
                                 runningRef.current ||
                                 latest.unresolved ||
-                                latest.pending > 0 ||
+                                // The local store counts this operation before it
+                                // invokes the callback. Shared pending is a distinct
+                                // server write and must still prevent promotion.
+                                (shared && latest.pending > 0) ||
                                 latest.scoringElsewhere ||
                                 latest.draftConflicts?.includes(game.id) ||
                                 !canPromoteWordBuddy(
@@ -1870,12 +1942,7 @@ export function ScorerApp({
                         locked={
                           busy || running || readOnly || !!game.assistance
                         }
-                        onDraft={(draft) => {
-                          void updatePreview((data) => ({
-                            ...data,
-                            drafts: { ...data.drafts, [game.id]: draft },
-                          })).catch((e) => setError(errorText(e)));
-                        }}
+                        onDraft={draftWrite.save}
                         onRecord={async (placements) =>
                           !!(await execute({ type: "play", placements }))
                         }
