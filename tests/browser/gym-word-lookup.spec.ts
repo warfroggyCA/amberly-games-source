@@ -226,6 +226,8 @@ test("family lookup distinguishes a confirmed word from a failed save and record
     sourceUrl: "https://scrabble.merriam.com/finder/zztest",
     verifiedAt: "2026-09-25T00:00:00.000Z",
   };
+  let checks = 0,
+    saves = 0;
   let saved = false,
     fail = true;
   await page.route("**/api/family/words", (route) => {
@@ -233,6 +235,7 @@ test("family lookup distinguishes a confirmed word from a failed save and record
       family.member.userId,
     );
     if (route.request().method() === "POST") {
+      saves++;
       expect(route.request().postDataJSON()).toEqual(["ZZTEST"]);
       if (fail)
         return route.fulfill({
@@ -268,6 +271,7 @@ test("family lookup distinguishes a confirmed word from a failed save and record
     });
   });
   await page.route("**/api/official-word?*", (route) => {
+    checks++;
     expect(route.request().headers()["x-scrabble-user"]).toBe(
       family.member.userId,
     );
@@ -302,13 +306,18 @@ test("family lookup distinguishes a confirmed word from a failed save and record
   );
   expect(saved).toBe(false);
   await expect(page.locator(".gym-board .is-draft")).toHaveCount(1);
+  await expect(page.locator(".official-results")).toContainText(
+    "Verified, but not saved",
+  );
   fail = false;
-  await page.getByRole("button", { name: "Check Merriam-Webster" }).click();
+  await page.getByRole("button", { name: "Retry saving", exact: true }).click();
   await expect(page.locator(".official-results")).toContainText(
     "Verified and saved",
   );
   await page.getByRole("button", { name: "Back to board" }).click();
   await expect(page.locator(".gym-board .is-draft")).toHaveCount(1);
+  expect(checks).toBe(1);
+  expect(saves).toBe(2);
   await page.getByRole("button", { name: "Word lookup", exact: true }).click();
   await expect
     .poll(() =>

@@ -95,7 +95,10 @@ export function GymLab({
   const [catalogError, setCatalogError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [referencePending, setReferencePending] = useState(false);
-  const [officialQuery, setOfficialQuery] = useState<string | null>(null);
+  const [officialQuery, setOfficialQuery] = useState<{
+    owner: string | null;
+    query: string;
+  } | null>(null);
   const historySync = useGymHistory(
     profileHistory,
     words.map((entry) => entry.word),
@@ -1936,12 +1939,16 @@ export function GymLab({
                       }
                       onClick={() => {
                         historySync.record({ type: "word-lookup" });
-                        setOfficialQuery(
-                          (live.key === liveKey ? (live.words ?? []) : [])
+                        setOfficialQuery({
+                          owner: catalogOwner,
+                          query: (live.key === liveKey
+                            ? (live.words ?? [])
+                            : []
+                          )
                             .filter((word) => !word.valid)
                             .map((word) => word.word)
                             .join(", "),
-                        );
+                        });
                       }}
                     >
                       Word lookup
@@ -2487,9 +2494,10 @@ export function GymLab({
           </Modal>
         )}
         {officialQuery !== null &&
+          officialQuery.owner === catalogOwner &&
           (!profileHistory || historySync.identity) && (
             <OfficialWordSearch
-              initialQuery={officialQuery}
+              initialQuery={officialQuery.query}
               storageScope={profileHistory ? "family" : "device"}
               accountId={profileHistory ? catalogUserId : undefined}
               onSave={saveLookup}
