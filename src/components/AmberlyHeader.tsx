@@ -64,7 +64,7 @@ export function AmberlyNavigation({
       {(
         [
           ["/family", "Games", "home"],
-          ["/family/records", "Record Book", "history"],
+          ["/family/records", "Record Book", "trophy"],
           ["/family/history", "History", "history"],
           ["/family/players", "Players", "players"],
           ["/family/settings", "Settings", "settings"],

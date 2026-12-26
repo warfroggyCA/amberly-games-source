@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import {
   recordBookGames,
   bookHighlights,
+  closestCrokinoleFinish,
   bookRivalry,
   type BookGame,
 } from "../src/lib/family-record-book";
@@ -135,4 +136,32 @@ it("orders confirmed games by instant, with deterministic ties, preserving times
     ["earlier", "2026-10-08T12:00:00+02:00"],
   ]);
   expect(JSON.stringify(games)).toBe(before);
+});
+
+it("compares the leading two Crokinole sides and retains ties without mixing Scrabble or early endings", () => {
+  const disc = { ...game("disc", 100, 80), kind: "crokinole" as const };
+  const sides = [
+    ...disc.players,
+    { id: "third", name: "Cara", score: 95, winner: false },
+  ];
+  const games = [
+    disc,
+    game("scrabble", 10, 10),
+    { ...disc, eligible: false, players: [sides[0], sides[0]] },
+    { ...disc, id: "trio", players: sides },
+  ];
+  expect(closestCrokinoleFinish(games)).toMatchObject({
+    game: { id: "trio" },
+    margin: 5,
+    count: 1,
+  });
+  expect(sides.map((p) => p.score)).toEqual([100, 80, 95]);
+  const tie = {
+    ...disc,
+    id: "tie",
+    players: game("draw", 100, 100, ["a", "b"]).players,
+  };
+  expect(
+    closestCrokinoleFinish([...games, tie, { ...tie, id: "two" }]),
+  ).toMatchObject({ game: { id: "tie" }, margin: 0, count: 2 });
 });

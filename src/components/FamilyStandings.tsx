@@ -73,7 +73,7 @@ export function FamilyStandings({
         ))}
       </div>
       {view !== "crokinole" && (
-        <ScrabbleModeFilter value={mode} onChange={setMode} />
+        <ScrabbleModeFilter scope="Standings" value={mode} onChange={setMode} />
       )}
       <p>
         {view === "overall"

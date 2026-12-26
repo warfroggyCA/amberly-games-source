@@ -20,6 +20,22 @@ export type BookGame = {
 const clear = (concerns: GameAccess["protests"]) =>
   !concerns.some((p) => !p.resolution || p.resolution.outcome === "upheld");
 
+/** Use the same history facts as the journal, including the game's original policy. */
+export function familyResultLabel(game: GameState, access?: GameAccess) {
+  if (!access) return "On this device · outside family records";
+  if (access.mode !== "confirmed")
+    return "Private test · outside family records";
+  if (access.protests.some((p) => p.resolution?.outcome === "upheld"))
+    return "Concern upheld · excluded from records";
+  if (!clear(access.protests)) return "Under review · outside records for now";
+  return recordResultLabel(competitiveResultEligible(game));
+}
+
+export const recordResultLabel = (eligible: boolean) =>
+  eligible
+    ? "Completed competitive game"
+    : "Kept in history · outside competitive records";
+
 /** The existing domain owns eligibility. Never infer records from a winner badge. */
 export function recordBookGames(
   games: readonly GameState[],
@@ -132,6 +148,21 @@ export function bookHighlights(games: BookGame[]) {
     words: words.filter((w) => w.score === highWord),
     competitive,
   };
+}
+
+/** Only compare the top two sides in compatible, completed matches. */
+export function closestCrokinoleFinish(games: readonly BookGame[]) {
+  let closest: { game: BookGame; margin: number; count: number } | undefined;
+  for (const game of games) {
+    if (game.kind !== "crokinole" || !game.eligible || game.players.length < 2)
+      continue;
+    const [first, second] = [...game.players].sort((a, b) => b.score - a.score);
+    const margin = first.score - second.score;
+    if (!closest || margin < closest.margin)
+      closest = { game, margin, count: 1 };
+    else if (margin === closest.margin) closest.count++;
+  }
+  return closest;
 }
 
 /** Rivalries compare two sides within one compatible rules group, preserving ties. */

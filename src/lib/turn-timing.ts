@@ -44,7 +44,7 @@ export function timingEvents(game: TimedGame): TimingEvent[] {
   );
 }
 /** Scorer-device elapsed time; refresh/sleep keeps counting, explicit pauses do not. */
-export function turnTiming(game: TimedGame, now: number) {
+export function timingSnapshot(game: TimedGame) {
   const events = timingEvents(game);
   const recovery = events.find((event) => event.type === "recover-clock");
   // A viewer with an older reader must never invent totals for an unknown
@@ -119,9 +119,32 @@ export function turnTiming(game: TimedGame, now: number) {
     if (command.type === "pause" || command.type === "finalize") anchor = null;
     if (command.type === "resume") anchor = at;
   }
-  const currentMs = elapsed + (anchor === null ? 0 : Math.max(0, now - anchor));
-  totalMs += anchor === null ? 0 : Math.max(0, now - anchor);
-  return { started, reliable: true as const, currentMs, totalMs, durations };
+  return {
+    started,
+    reliable: true as const,
+    currentMs: elapsed,
+    totalMs,
+    durations,
+    anchor,
+  };
+}
+
+export function timingAt(
+  snapshot: ReturnType<typeof timingSnapshot>,
+  now: number,
+) {
+  if (!snapshot.reliable) return snapshot;
+  const { anchor, ...timing } = snapshot;
+  const delta = anchor === null ? 0 : Math.max(0, now - anchor);
+  return {
+    ...timing,
+    currentMs: timing.currentMs + delta,
+    totalMs: timing.totalMs + delta,
+  };
+}
+
+export function turnTiming(game: TimedGame, now: number) {
+  return timingAt(timingSnapshot(game), now);
 }
 export function formatDuration(ms: number) {
   const seconds = Math.floor(ms / 1000);

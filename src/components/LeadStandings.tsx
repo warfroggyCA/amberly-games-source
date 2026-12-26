@@ -138,6 +138,7 @@ export function LeadStandings({
     <section className="family-standings" aria-label="Scrabble lead rankings">
       <h3>Scrabble lead rankings</h3>
       <ScrabbleModeFilter
+        scope="Lead rankings"
         value={mode}
         onChange={(next) => {
           cancelLoad();

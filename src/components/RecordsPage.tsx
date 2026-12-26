@@ -10,6 +10,8 @@ import type { SavedPlayer } from "../lib/preview-store";
 import {
   recordBookGames,
   bookHighlights,
+  closestCrokinoleFinish,
+  recordResultLabel,
   bookRivalry,
   type BookGame,
 } from "../lib/family-record-book";
@@ -54,7 +56,7 @@ function Sprig() {
 }
 function WordTiles({ word }: { word: string }) {
   return (
-    <span className="book-word" aria-label={word}>
+    <span className="book-word" role="img" aria-label={word}>
       {Array.from(word).map((letter, i) => (
         <span key={i} aria-hidden="true">
           {letter}
@@ -144,6 +146,10 @@ export function RecordsPage({
     game.kind === "crokinole" ? onOpenCrokinole?.(game.id) : onOpen(game.id);
   const feature = highlights.best[0];
   const word = highlights.words[0];
+  const closest =
+    kind === "crokinole"
+      ? closestCrokinoleFinish(highlights.competitive)
+      : undefined;
   const personal =
     highlights.personal.find((p) => p.id === feature?.id) ??
     highlights.personal.find((p) => p.humanTurns > 0);
@@ -317,27 +323,61 @@ export function RecordsPage({
               )}
               <div className="book-cards">
                 <section className="book-card">
-                  <span className="book-kicker">Highest scoring words</span>
-                  <h2>Best word</h2>
-                  {word ? (
+                  {kind === "crokinole" ? (
                     <>
-                      <WordTiles word={word.word} />
-                      <strong>{word.score} points</strong>
-                      <p>
-                        {name(word.playerId)}
-                        {highlights.words.length > 1
-                          ? ` · ${highlights.words.length} words share the record`
-                          : ""}
-                      </p>
-                      <button
-                        className="text-button"
-                        onClick={() => onOpen(word.gameId)}
-                      >
-                        View word in game →
-                      </button>
+                      <span className="book-kicker">Top two sides</span>
+                      <h2>Closest finish</h2>
+                      {closest && (
+                        <>
+                          <strong className="book-metric">
+                            {closest.margin === 0
+                              ? "Tie"
+                              : `${closest.margin} ${closest.margin === 1 ? "point" : "points"}`}
+                          </strong>
+                          <p>
+                            {closest.game.players
+                              .map((p) => `${p.name} ${p.score}`)
+                              .join(" · ")}
+                          </p>
+                          {closest.count > 1 && (
+                            <small>
+                              {closest.count} games share this margin
+                            </small>
+                          )}
+                          <button
+                            className="text-button"
+                            onClick={() => open(closest.game)}
+                          >
+                            View finish →
+                          </button>
+                        </>
+                      )}
                     </>
                   ) : (
-                    <p>No eligible recorded words in this group.</p>
+                    <>
+                      <span className="book-kicker">Highest scoring words</span>
+                      <h2>Best word</h2>
+                      {word ? (
+                        <>
+                          <WordTiles word={word.word} />
+                          <strong>{word.score} points</strong>
+                          <p>
+                            {name(word.playerId)}
+                            {highlights.words.length > 1
+                              ? ` · ${highlights.words.length} words share the record`
+                              : ""}
+                          </p>
+                          <button
+                            className="text-button"
+                            onClick={() => onOpen(word.gameId)}
+                          >
+                            View word in game →
+                          </button>
+                        </>
+                      ) : (
+                        <p>No eligible recorded words in this group.</p>
+                      )}
+                    </>
                   )}
                   <Sprig />
                 </section>
@@ -373,31 +413,63 @@ export function RecordsPage({
                   <Sprig />
                 </section>
                 <section className="book-card">
-                  <span className="book-kicker">Every turn counts</span>
-                  <h2>Points per turn</h2>
-                  {personal?.pointsPerTurn !== null &&
-                  personal?.pointsPerTurn !== undefined ? (
+                  {kind === "crokinole" ? (
                     <>
+                      <span className="book-kicker">Around the board</span>
+                      <h2>Played together</h2>
                       <strong className="book-metric">
-                        {personal.pointsPerTurn.toFixed(1)}
+                        {highlights.competitive.length}
                       </strong>
                       <p>
-                        {name(personal.id)} · {personal.humanTurns} human turns
+                        {highlights.competitive.length === 1
+                          ? "Competitive game"
+                          : "Competitive games"}{" "}
+                        · {selected[0]?.context}
                       </p>
-                      <small>
-                        Includes passes, exchanges and eligible pre-assistance
-                        turns.
-                      </small>
+                      <button
+                        className="text-button"
+                        onClick={() => selectTab("Journal")}
+                      >
+                        Browse Crokinole games →
+                      </button>
                     </>
                   ) : (
-                    <p>
-                      This measure is available for eligible Scrabble turns.
-                    </p>
+                    <>
+                      <span className="book-kicker">Every turn counts</span>
+                      <h2>Points per turn</h2>
+                      {personal?.pointsPerTurn !== null &&
+                      personal?.pointsPerTurn !== undefined ? (
+                        <>
+                          <strong className="book-metric">
+                            {personal.pointsPerTurn.toFixed(1)}
+                          </strong>
+                          <p>
+                            {name(personal.id)} · {personal.humanTurns} human
+                            turns
+                          </p>
+                          <small>
+                            Includes passes, exchanges and eligible
+                            pre-assistance turns.
+                          </small>
+                        </>
+                      ) : (
+                        <p>
+                          This measure is available for eligible Scrabble turns.
+                        </p>
+                      )}
+                    </>
                   )}
                   <Sprig />
                 </section>
               </div>
-              <div className="book-bottom">
+              <div
+                className="book-bottom"
+                style={
+                  kind === "crokinole"
+                    ? { gridTemplateColumns: "minmax(0,1fr)" }
+                    : undefined
+                }
+              >
                 <section className="book-card">
                   <h2>Games to remember</h2>
                   {selected.slice(0, 3).map((g) => (
@@ -422,29 +494,31 @@ export function RecordsPage({
                     Open the game journal →
                   </button>
                 </section>
-                <section className="book-card">
-                  <h2>Little victories</h2>
-                  {personal ? (
-                    <>
-                      <p>
-                        {name(personal.id)} · {personal.uniqueWords.length}{" "}
-                        unique words played
-                      </p>
-                      <p>{personal.bingoCount} seven-tile bonuses</p>
-                      {personal.biggestComebacks.map((a) => (
-                        <button
-                          key={a.gameId}
-                          className="text-button"
-                          onClick={() => onOpen(a.gameId)}
-                        >
-                          {name(a.playerId)} overcame {a.deficit} points →
-                        </button>
-                      ))}
-                    </>
-                  ) : (
-                    <p>Every completed game keeps its own story.</p>
-                  )}
-                </section>
+                {kind !== "crokinole" && (
+                  <section className="book-card">
+                    <h2>Little victories</h2>
+                    {personal ? (
+                      <>
+                        <p>
+                          {name(personal.id)} · {personal.uniqueWords.length}{" "}
+                          unique words played
+                        </p>
+                        <p>{personal.bingoCount} seven-tile bonuses</p>
+                        {personal.biggestComebacks.map((a) => (
+                          <button
+                            key={a.gameId}
+                            className="text-button"
+                            onClick={() => onOpen(a.gameId)}
+                          >
+                            {name(a.playerId)} overcame {a.deficit} points →
+                          </button>
+                        ))}
+                      </>
+                    ) : (
+                      <p>Every completed game keeps its own story.</p>
+                    )}
+                  </section>
+                )}
               </div>
               {kind === "scrabble" && (
                 <details className="book-details">
@@ -650,11 +724,7 @@ export function RecordsPage({
                               </span>
                             ))}
                           </div>
-                          <p>
-                            {g.eligible
-                              ? "Completed competitive game"
-                              : "Kept in history · outside competitive records"}
-                          </p>
+                          <p>{recordResultLabel(g.eligible)}</p>
                           <small>{g.context}</small>
                         </div>
                         <button className="text-button" onClick={() => open(g)}>

@@ -146,6 +146,14 @@ for (const withPhoto of [false, true])
     await expect(page.locator(".book-journal-entry")).toHaveCount(1);
     await page.getByRole("button", { name: "Highlights", exact: true }).click();
     await expect(page.locator(".book-score")).toHaveText("100");
+    await expect(
+      page.getByRole("heading", { name: "Closest finish" }),
+    ).toBeVisible();
+    await expect(page.locator(".book-metric").first()).toHaveText("20 points");
+    await expect(
+      page.getByText(/Best word|Points per turn|unique words played/),
+    ).toHaveCount(0);
+    await fitsWidth(page);
     await expect(page.locator(".book-details")).toHaveCount(0);
   });
 

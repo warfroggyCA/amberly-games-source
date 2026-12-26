@@ -919,9 +919,9 @@ export function FamilyHub({
           <h2>History</h2>
           <button
             className="button light"
-            onClick={() => void navigate("/family/scrabble?view=records")}
+            onClick={() => void navigate("/family/records")}
           >
-            Scrabble records
+            Open Record Book
           </button>
           {hasPermission(shared.member, "exportHistory") && (
             <button className="button light" onClick={() => void download()}>
@@ -1630,7 +1630,11 @@ function HubHistory({
               ))}
           </div>
           {!loading && !error && !data.games.length && (
-            <p>No games match these filters.</p>
+            <p>
+              {filter || player
+                ? "No games match these filters."
+                : "Your game history will appear here once you start playing."}
+            </p>
           )}
           {data.nextCursor && (
             <button

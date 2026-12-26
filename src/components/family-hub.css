@@ -27,6 +27,7 @@
 }
 .hub-navigation {
   display: flex;
+  flex-wrap: wrap;
   max-width: 1100px;
   margin: 0 auto;
   border-bottom: 1px solid var(--line);
@@ -243,8 +244,14 @@
   }
   .hub-navigation {
     justify-content: space-between;
-    gap: 12px;
-    padding: 0 16px;
+    gap: 0 8px;
+    padding: 0 12px;
+  }
+  .hub-navigation button {
+    min-width: 44px;
+    flex: 1 0 min-content;
+    line-height: 1.18;
+    font-size: clamp(0.9375rem, 4vw, 1rem);
   }
   .hub-game {
     grid-template-columns: 96px minmax(0, 1fr);
@@ -419,4 +426,12 @@
 .hub-standings-button {
   min-width: 44px;
   min-height: 44px;
+}
+
+.standings-disclosure > summary {
+  min-height: 44px;
+  padding: 12px 0;
+  color: var(--forest);
+  font-weight: 650;
+  cursor: pointer;
 }

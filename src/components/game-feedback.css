@@ -220,3 +220,15 @@ body .game-screen .table-area > .turn-actions .save-state {
     max-width: none;
   }
 }
+
+.timing-summary > details > summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+}
+.result-record-status {
+  color: var(--forest);
+  font-weight: 650;
+  text-align: center;
+  margin: 6px 0;
+}

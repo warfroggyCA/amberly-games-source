@@ -11,16 +11,20 @@ import { wordBuddyAvailable } from "../lib/word-buddy-availability";
 export function WordBuddyScorer({
   onHold,
   initiallyParked = false,
+  sharedGame = false,
   onPromote,
   ...props
 }: ComponentProps<typeof BoardEditor> & {
   initiallyParked?: boolean;
+  sharedGame?: boolean;
   onHold: (hold: boolean) => void;
   onPromote: (draft: Draft) => Promise<boolean>;
 }) {
   const [help, setHelp] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [parked, setParked] = useState(initiallyParked);
+  const [parked, setParked] = useState(
+    initiallyParked && props.game.status !== "finalized",
+  );
   const [draft, setDraft] = useState<Draft>();
   const [recording, setRecording] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -109,13 +113,20 @@ export function WordBuddyScorer({
       );
     }
   }
+  const complete = props.game.status === "finalized";
+  const active =
+    props.game.status === "active" &&
+    !props.game.pendingEnd &&
+    !props.game.assistance;
   return (
     <>
       <div className="word-buddy-controls">
-        {wordBuddyAvailable ? (
+        {complete ? (
+          <span className="word-buddy-mode">Word Buddy</span>
+        ) : wordBuddyAvailable ? (
           <button
             className="button light"
-            disabled={props.locked || recording}
+            disabled={props.locked || recording || (!active && !testing)}
             aria-pressed={testing}
             onClick={toggle}
           >
@@ -129,12 +140,16 @@ export function WordBuddyScorer({
             Word Buddy tools paused
           </span>
         )}
-        {!testing && !parked && (
+        {active && !testing && !parked && (
           <span
             className="word-buddy-mode"
-            title="Live scoring — entries are shared"
+            title={
+              sharedGame
+                ? "Live scoring — entries are shared"
+                : "Only on this device"
+            }
           >
-            Live scoring
+            {sharedGame ? "Live scoring" : "Local scoring"}
           </span>
         )}
         {testing && occupied && <p>Your scoring draft is preserved.</p>}
@@ -192,7 +207,7 @@ export function WordBuddyScorer({
             </button>
           </>
         )}
-        {wordBuddyAvailable && (
+        {wordBuddyAvailable && !complete && (
           <button className="button light" onClick={() => setHelp(true)}>
             About
           </button>
@@ -200,8 +215,9 @@ export function WordBuddyScorer({
         {help && (
           <Modal title="About Word Buddy" onClose={() => setHelp(false)}>
             <p>
-              Word Buddy is on for this game. Scores and records count normally.
-              Everyone can privately check words against this game’s word list.
+              Word Buddy is on for this game. It doesn’t change how points are
+              scored or which results count. Everyone can privately check words
+              against this game’s word list.
             </p>
             <p>
               Test words uses green tiles, only on this device, for the current
