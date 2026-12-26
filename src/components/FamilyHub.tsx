@@ -83,7 +83,7 @@ function gameStarts(games: readonly { definition: { createdAt: string } }[]) {
     const key = minute(definition.createdAt);
     minutes.set(key, (minutes.get(key) ?? 0) + 1);
   }
-  return (createdAt: string) => {
+  return function renderStartTime(createdAt: string) {
     const date = new Date(createdAt);
     if (!Number.isFinite(date.getTime())) return null;
     const seconds = (minutes.get(minute(createdAt)) ?? 0) > 1;
