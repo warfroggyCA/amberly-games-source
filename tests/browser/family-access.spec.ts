@@ -219,3 +219,47 @@ test("the homepage clearly separates family games and local previews", async ({
   ).toBeVisible();
   await expect(page.getByText(/estimated active time/)).toBeVisible();
 });
+
+test("a stalled Google handoff releases sign-in without automatically starting it twice", async ({
+  page,
+}) => {
+  let starts = 0;
+  await page.clock.install();
+  await page.route("**/api/auth/session", (route) =>
+    route.fulfill({
+      json: { configured: true, user: null, signInMethod: "google" },
+    }),
+  );
+  await page.route("**/api/auth/google", (route) => {
+    starts++;
+    return starts === 1
+      ? route.fulfill({
+          json: { url: new URL("/mock-handoff", page.url()).href },
+        })
+      : route.fulfill({
+          status: 503,
+          json: { error: "Please try again later." },
+        });
+  });
+  // A no-content navigation leaves the same document open without a pageshow event.
+  await page.route("**/mock-handoff", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await page.goto("/family");
+  const google = page.getByRole("button", { name: "Continue with Google" });
+  const handoff = page.waitForResponse("**/mock-handoff");
+  await google.click({ noWaitAfter: true });
+  await handoff;
+  await expect(
+    page.getByRole("button", { name: "Opening Google…" }),
+  ).toBeDisabled();
+  await page.clock.fastForward(26_000);
+  await expect(google).toBeEnabled({ timeout: 2500 });
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Google hasn’t opened" }),
+  ).toBeVisible();
+  expect(starts).toBe(1);
+  await google.click();
+  await expect(page.getByText("Please try again later.")).toBeVisible();
+  expect(starts).toBe(2);
+});
