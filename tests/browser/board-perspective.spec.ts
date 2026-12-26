@@ -487,6 +487,38 @@ for (const scorer of [true, false]) {
           { message: `Names and last play at ${width} × ${height}` },
         )
         .toBe(true);
+      if (!scorer) {
+        const feedback = page.locator(".spectator-selection");
+        for (const [id, count] of [
+          ["erin", "No words yet"],
+          ["doug", "1 word"],
+        ]) {
+          const seat = page.locator(
+            `.spectator-seat[data-turn-player="${id}"]`,
+          );
+          const background = () =>
+            seat.evaluate((el) => getComputedStyle(el).backgroundColor);
+          const paper = await background();
+          await seat.locator(".spectator-seat-copy").click();
+          await expect(seat.locator(".spectator-seat-copy")).toHaveAttribute(
+            "aria-pressed",
+            "true",
+          );
+          expect(await background()).toBe(paper);
+          const summary = feedback.locator(":scope > span");
+          await expect(summary).toBeVisible();
+          expect(
+            await summary.evaluate((s) => s.scrollHeight - s.clientHeight),
+          ).toBeLessThanOrEqual(1);
+          await expect(summary).toContainText(count);
+          const clear = feedback.getByRole("button", {
+            name: "Clear",
+            exact: true,
+          });
+          await expect(clear).toBeInViewport({ ratio: 1 });
+          await clear.click();
+        }
+      }
     }
     await page
       .locator(scorer ? ".scores-open-button" : ".spectator-scores-toggle")

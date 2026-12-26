@@ -92,15 +92,19 @@
   color: var(--forest);
 }
 .spectator-word-detail-heading .icon-button {
-  min-width: 40px;
-  width: 40px;
-  height: 40px;
+  min-width: 44px;
+  width: 44px;
+  height: 44px;
   margin-top: -5px;
 }
 .spectator-word-detail .review-tile-strip {
   --review-space: 52px;
 }
 @media (orientation: landscape) and (max-height: 520px) {
+  /* The detail sheet and its close button occupy the hint's space. */
+  .spectator-word-hint {
+    display: none;
+  }
   .spectator-word-detail {
     left: auto;
     right: 8px;

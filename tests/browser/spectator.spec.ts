@@ -4,7 +4,7 @@ import { createGame, applyCommand } from "../../src/domain/game";
 import { testLexicon } from "../../src/lib/test-lexicon";
 import type { LiveDraft } from "../../src/lib/live-draft";
 
-function viewerFixture() {
+function openingPlay() {
   const created = createGame({
     id: "viewer-regression",
     players: [
@@ -31,8 +31,12 @@ function viewerFixture() {
     testLexicon,
   );
   if (!played.ok) throw new Error(played.error.message);
+  return played.game;
+}
+
+function viewerFixture() {
   const game = {
-    ...played.game,
+    ...openingPlay(),
     events: undefined,
     scorerGeneration: 1,
     timingEvents: [
@@ -238,6 +242,10 @@ for (const score of [0, -2])
   }) => {
     await showCompletedViewer(page, score);
     const board = page.getByRole("region", { name: "Live game viewer" });
+    const summary = board.locator(".spectator-last-turn");
+    await expect(summary).toContainText("Winner · Ada");
+    await expect(summary).toContainText("Final scores");
+    await expect(summary.locator(":scope > strong")).toHaveText(`${score} pts`);
     await expect(
       board.getByRole("button", { name: /Ada, .*points, winner/i }),
     ).toBeVisible();
@@ -275,7 +283,83 @@ test("viewers can pick a word without having to tap a tiny tile", async ({
   await expect(link).toBeInViewport({ ratio: 0.95 });
   const clear = details.getByRole("button", { name: "Clear word selection" });
   await expect(clear).toBeInViewport({ ratio: 1 });
+  expect((await clear.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const hint = page.locator(".spectator-selection > span");
+  await expect(hint).toBeHidden();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 568, height: 320 });
   await link.press("Escape");
   await expect(details).toHaveCount(0);
+  await expect(scores).toBeFocused();
+});
+
+test("viewers can distinguish two identical words made by one tile", async ({
+  page,
+}) => {
+  let game = openingPlay();
+  // Extend CAT to CATS, then AT downward. The O makes TO in both directions.
+  for (const [row, col, letter] of [
+    [7, 10, "S"],
+    [8, 8, "T"],
+    [8, 9, "O"],
+  ] as const) {
+    const next = applyCommand(
+      game,
+      {
+        type: "play",
+        id: "play-" + letter,
+        expectedRevision: game.revision,
+        placements: [{ row, col, tile: { letter, blank: false } }],
+      },
+      testLexicon,
+    );
+    if (!next.ok) throw new Error(next.error.message);
+    game = next.game;
+  }
+  await page.route("**/api/watch", (route) =>
+    route.fulfill({
+      json: {
+        version: "cross",
+        game: { ...game, events: undefined, scorerGeneration: 1 },
+      },
+    }),
+  );
+  await page.route("**/api/watch/draft", (route) =>
+    route.fulfill({ json: { draft: null } }),
+  );
+  await page.goto(`/watch#${"b".repeat(64)}`);
+  const scores = page.getByRole("button", { name: /^Scores\./ });
+  await scores.click();
+  const choices = page.getByRole("region", { name: "Words played" });
+  await expect(choices.getByRole("button")).toHaveCount(5);
+  await expect(choices.getByRole("button", { name: /^CAT Ada/ })).toContainText(
+    "Ada · 10 points",
+  );
+  await expect(
+    choices.getByRole("button", { name: /^CATS Ben/ }),
+  ).toContainText("Ben · 6 points");
+  const across = choices.getByRole("button", { name: /^TO .*I9 across/ });
+  await expect(across).toHaveCount(1);
+  await expect(across).toContainText("Ben · 2 points");
+  await expect(across).toContainText("4 points for the turn");
+  await across.press("Enter");
+  const panel = page.getByRole("complementary", { name: "TO word details" });
+  await expect(panel).toBeFocused();
+  const matched = page.locator('.spectator-tile[aria-pressed="true"]');
+  await expect(matched).toHaveCount(2);
+  await expect(matched.first()).toHaveAccessibleName(/^I9 T/);
+  await panel.press("Escape");
+  await expect(scores).toBeFocused();
+  await page.getByRole("button", { name: /^J9 O,/ }).press("Enter");
+  const square = page.getByRole("dialog", { name: "Words on this square" });
+  await expect(
+    square.getByRole("button", { name: /^TO .*I9 across/ }),
+  ).toHaveCount(1);
+  await square.getByRole("button", { name: /^TO .*J8 down/ }).press("Enter");
+  await expect(panel).toBeFocused();
+  await expect(matched).toHaveCount(2);
+  await expect(matched.first()).toHaveAccessibleName(/^J8 T/);
+  await panel.press("Escape");
   await expect(scores).toBeFocused();
 });

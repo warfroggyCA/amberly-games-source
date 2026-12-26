@@ -808,7 +808,7 @@ body
   }
 }
 body .app-shell.game-screen .board-seat:not(.is-current),
-body .app-shell.spectator-shell .spectator-seat:not(.is-current, .is-selected) {
+body .app-shell.spectator-shell .spectator-seat:not(.is-current) {
   background: var(--theme-surface, #fbf5e9ed);
 }
 

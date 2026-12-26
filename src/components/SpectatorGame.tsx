@@ -105,15 +105,20 @@ export function SpectatorGame({
   }, [selection]);
 
   const words = useMemo(() => spectatorWords(game.turns), [game.turns]);
-  const wordsByCell = useMemo(() => {
+  const { wordsByCell, repeatedWords } = useMemo(() => {
     const index = new Map<string, SpectatorWord[]>();
-    for (const word of words)
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const word of words) {
+      if (seen.has(word.word)) repeated.add(word.word);
+      seen.add(word.word);
       for (const cell of word.cells) {
         const entries = index.get(cell) ?? [];
         entries.push(word);
         index.set(cell, entries);
       }
-    return index;
+    }
+    return { wordsByCell: index, repeatedWords: repeated };
   }, [words]);
   const selectedWords = words.filter((word) =>
     selection?.type === "player"
@@ -171,6 +176,30 @@ export function SpectatorGame({
             : `${displayRanking[0]?.name ?? "Player"} leads`
         }. Leading score ${displayTopScore}`;
   const last = game.turns.at(-1);
+  // Pair a result with its official adjusted score, never the last move's points.
+  const summary = game.result
+    ? {
+        label:
+          winners.length > 1
+            ? "Tied game"
+            : winners.length === 1
+              ? `Winner · ${prefixes.get(winners[0]) ?? ""}${nameOf(winners[0])}`
+              : "Game complete",
+        detail: "Final scores",
+        points: ranking.length ? scores[ranking[0].id] : 0,
+      }
+    : last
+      ? {
+          label:
+            statusText ??
+            `Last: ${prefixes.get(last.playerId) ?? ""}${nameOf(last.playerId)}`,
+          detail: `${statusText ? "Last · " : ""}${last.source === "assisted" ? "Assisted · " : ""}${last.words.map((w) => w.word).join(" + ") || last.type}`,
+          points: last.score,
+        }
+      : null;
+  const selectedAssisted = selectedWords.some(
+    (word) => word.source === "assisted",
+  );
   const rows = buildRoundRows(game, false);
   function pickPlayer(id: string) {
     playback.finish();
@@ -183,18 +212,47 @@ export function SpectatorGame({
   }
   function pickWord(id: string) {
     playback.finish();
-    setSelection((previous) =>
-      previous?.type === "word" && previous.id === id
-        ? null
-        : { type: "word", id },
+    setSquareOpen(null);
+    setScoresOpen(false);
+    setSelection({ type: "word", id });
+    // Move focus after the originating dialog restores its opener.
+    requestAnimationFrame(() =>
+      wordDetail.current?.focus({ preventScroll: true }),
+    );
+  }
+  function wordPosition(word: SpectatorWord) {
+    return repeatedWords.has(word.word)
+      ? `${String.fromCharCode(65 + word.col)}${word.row + 1} ${word.direction}`
+      : null;
+  }
+  function wordChoice(word: SpectatorWord) {
+    const position = wordPosition(word);
+    return (
+      <button type="button" key={word.id} onClick={() => pickWord(word.id)}>
+        <strong>{word.word}</strong>
+        <span>
+          {prefixes.get(word.playerId)}
+          {nameOf(word.playerId)} · {pointsLabel(word.score)}
+        </span>
+        <small>
+          {position && `${position} · `}Round {word.round} ·{" "}
+          {pointsLabel(word.turnScore)} for the turn
+          {word.source === "assisted" ? " · Assisted" : ""}
+        </small>
+      </button>
     );
   }
   function pickSquare(cell: string) {
-    playback.finish();
     const matches = wordsByCell.get(cell) ?? [];
-    if (chosenWord?.cells.includes(cell)) setSelection(null);
-    else if (matches.length === 1) pickWord(matches[0].id);
-    else if (matches.length > 1) setSquareOpen(cell);
+    if (chosenWord?.cells.includes(cell)) {
+      playback.finish();
+      setSelection(null);
+    } else if (matches.length === 1) {
+      pickWord(matches[0].id);
+    } else if (matches.length > 1) {
+      playback.finish();
+      setSquareOpen(cell);
+    }
   }
   function closeWord() {
     setSelection(null);
@@ -522,7 +580,7 @@ export function SpectatorGame({
           aria-label={`${chosenWord.word} word details`}
         >
           <div className="spectator-word-detail-heading">
-            <h3>Word details</h3>
+            <h3>{wordPosition(chosenWord) ?? "Word details"}</h3>
             <button
               className="icon-button"
               aria-label="Clear word selection"
@@ -556,8 +614,7 @@ export function SpectatorGame({
                 {nameOf(provisional.playerId)} is placing tiles
               </strong>
               <small>
-                Provisional · not recorded
-                {provisional.valid ? "" : " · checking"}
+                {provisional.valid ? "Provisional" : "Checking"} · not recorded
               </small>
             </span>
             <b>
@@ -566,56 +623,65 @@ export function SpectatorGame({
             </b>
           </div>
         ) : chosenWord ? (
-          <span>
-            Tap the word again or anywhere outside its details to clear.
+          <span className="spectator-word-hint">
+            Tap the word again or tap outside to clear.
           </span>
         ) : selectedPlayer ? (
           <>
-            <span>
-              <strong>{selectedPlayer.name}’s words</strong> ·{" "}
-              {selectedWords.length}
+            <span className="spectator-player-summary">
+              <strong title={selectedPlayer.name}>
+                {prefixes.get(selectedPlayer.id)}
+                {selectedPlayer.name}
+              </strong>
               <small>
-                {selectedWords.some((word) => word.source === "assisted")
-                  ? "Includes assisted plays, shown with dashed outlines."
-                  : "Tap a highlighted word for its details."}
+                {selectedWords.length
+                  ? countLabel(selectedWords.length, "word")
+                  : "No words yet"}
+                {selectedAssisted && (
+                  <span className="spectator-assisted"> · Assisted</span>
+                )}
+                {!!selectedWords.length && (
+                  <span className="spectator-word-tip">
+                    {selectedAssisted
+                      ? " · Dashed outlines show assisted plays."
+                      : " · Tap a highlighted word for details."}
+                  </span>
+                )}
               </small>
             </span>
             <button className="text-button" onClick={() => setSelection(null)}>
               Clear
             </button>
           </>
-        ) : last ? (
+        ) : summary ? (
           <button
             className="spectator-last-turn"
+            aria-haspopup="dialog"
+            aria-label={`${summary.label}. ${summary.detail}. ${pointsLabel(summary.points)}. View scores`}
             onClick={() => {
               playback.finish();
               setScoresOpen(true);
             }}
           >
             <span>
-              {statusText && (
-                <strong className="spectator-game-status">{statusText}</strong>
+              {statusText ? (
+                <strong className="spectator-game-status">
+                  {summary.label}
+                </strong>
+              ) : (
+                <span>{summary.label}</span>
               )}
-              <span className="spectator-last-player">
-                Last: {prefixes.get(last.playerId)}
-                {nameOf(last.playerId)}
-              </span>
-              <span aria-hidden="true" className="spectator-last-divider">
-                {" "}
-                ·
-              </span>{" "}
-              {last.words.map((w) => w.word).join(" + ") || last.type}
-              {last.source === "assisted" ? " · Assisted" : ""}
+              <span>{summary.detail}</span>
             </span>
-            <strong>{last.score} pts</strong>
+            <strong>{countLabel(summary.points, "pt")}</strong>
           </button>
         ) : (
           <span>
-            {statusText && (
+            {statusText ? (
               <strong className="spectator-game-status">{statusText}</strong>
+            ) : (
+              "Waiting for the first play."
             )}
-            Tap a word to see who played it. Tap a player to highlight their
-            words.
           </span>
         )}
       </div>
@@ -625,24 +691,7 @@ export function SpectatorGame({
             Crossing words and later extensions can belong to different turns.
           </p>
           <div className="spectator-word-choices">
-            {squareWords.map((word) => (
-              <button
-                key={word.id}
-                onClick={() => {
-                  pickWord(word.id);
-                  setSquareOpen(null);
-                }}
-              >
-                <strong>{word.word}</strong>
-                <span>
-                  {nameOf(word.playerId)} · {pointsLabel(word.score)}
-                </span>
-                <small>
-                  Round {word.round} · {word.turnScore} for the turn
-                  {word.source === "assisted" ? " · Assisted play" : ""}
-                </small>
-              </button>
-            ))}
+            {squareWords.map(wordChoice)}
           </div>
         </Modal>
       )}
@@ -693,33 +742,7 @@ export function SpectatorGame({
             <section aria-label="Words played" className="viewer-word-list">
               <h3>Words played</h3>
               <div className="spectator-word-choices">
-                {words
-                  .slice()
-                  .reverse()
-                  .map((word) => (
-                    <button
-                      type="button"
-                      key={word.id}
-                      onClick={() => {
-                        playback.finish();
-                        setScoresOpen(false);
-                        setSelection({ type: "word", id: word.id });
-                        requestAnimationFrame(() =>
-                          wordDetail.current?.focus({ preventScroll: true }),
-                        );
-                      }}
-                    >
-                      <strong>{word.word}</strong>
-                      <span>
-                        {nameOf(word.playerId)} · {pointsLabel(word.score)}
-                      </span>
-                      <small>
-                        Round {word.round} · {pointsLabel(word.turnScore)} for
-                        the turn
-                        {word.source === "assisted" ? " · Assisted" : ""}
-                      </small>
-                    </button>
-                  ))}
+                {words.slice().reverse().map(wordChoice)}
               </div>
             </section>
           )}

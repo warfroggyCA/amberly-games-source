@@ -368,9 +368,17 @@ body:has(> .spectator-shell) > .error-banner {
 .spectator-selection > span {
   flex: 1;
   min-width: 0;
-  max-height: 100%;
-  overflow: auto;
   overflow-wrap: anywhere;
+}
+.spectator-player-summary strong,
+.spectator-last-turn > span > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.spectator-assisted {
+  display: none;
 }
 .spectator-selection strong {
   color: var(--forest);
@@ -382,6 +390,7 @@ body:has(> .spectator-shell) > .error-banner {
 }
 .spectator-selection .text-button {
   min-height: 44px;
+  min-width: 44px;
   flex-shrink: 0;
 }
 .spectator-last-turn {
@@ -403,9 +412,7 @@ body:has(> .spectator-shell) > .error-banner {
 }
 .spectator-last-turn > span {
   min-width: 0;
-  max-height: 100%;
-  overflow: auto;
-  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 .spectator-last-turn > strong {
   white-space: nowrap;
@@ -751,12 +758,6 @@ body:has(> .spectator-shell) > .error-banner {
     align-items: flex-end;
     font-size: 11px;
   }
-  .spectator-selection > span {
-    max-height: 84px;
-  }
-  .spectator-selection small {
-    font-size: 10px;
-  }
   .spectator-selection .text-button {
     min-width: 44px;
     padding-inline: 5px;
@@ -770,9 +771,6 @@ body:has(> .spectator-shell) > .error-banner {
     gap: 3px;
     padding: 0;
     font-size: 11px;
-  }
-  .spectator-last-turn > span {
-    max-height: 62px;
   }
   .spectator-last-turn > strong {
     font-size: 14px;
@@ -949,6 +947,14 @@ body .spectator-game .spectator-seat {
     }
   }
 }
+@media (max-width: 400px), (max-height: 520px) {
+  .spectator-word-tip {
+    display: none;
+  }
+  .spectator-assisted {
+    display: inline;
+  }
+}
 @media (min-width: 521px) and (max-height: 520px) {
   body .app-shell.spectator-shell {
     & > header.site-header {
@@ -1003,35 +1009,28 @@ body .spectator-game .spectator-seat {
       height: 48px;
       padding: 2px 4px;
       align-items: center;
-      overflow: auto;
       width: calc((100% - min(100cqh, 100cqw - 240px)) / 2);
-      & > span,
-      & .spectator-last-turn > span {
-        max-height: 100%;
+      gap: 4px;
+      line-height: 1.2;
+      & .spectator-player-summary small {
+        line-height: 1.15;
       }
       & .spectator-last-turn {
         height: 100%;
-        flex-direction: row;
-        align-items: center;
-        justify-content: space-between;
-        gap: 4px;
-      }
-      & .spectator-last-divider {
-        display: none;
-      }
-      & .spectator-last-player {
-        display: block;
-        overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-content: center;
+        gap: 1px 4px;
+        & > span {
+          display: contents;
+        }
+        & > span > :first-child {
+          grid-column: 1 / -1;
+        }
       }
       & .spectator-live-score {
         gap: 4px;
         max-height: 100%;
-        & > span {
-          max-height: 100%;
-          overflow: auto;
-        }
         & > span strong {
           font-size: 12px;
         }
