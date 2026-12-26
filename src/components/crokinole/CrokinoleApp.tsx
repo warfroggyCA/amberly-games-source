@@ -107,6 +107,16 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
     valid && match
       ? calculateRoundAwards(match.definition.scoringMode, entries)
       : null;
+  const allZero = valid && entries.every((e) => e.rawScore === 0);
+  let correction: ReturnType<typeof previewCrokinoleCorrection> | undefined;
+  let projectionError = "";
+  if (entryOpen && editing && match && valid) {
+    try {
+      correction = previewCrokinoleCorrection(match, editing.id, entries);
+    } catch (e) {
+      projectionError = e instanceof Error ? e.message : "Check these scores.";
+    }
+  }
   const maximum = match ? Math.max(...Object.values(match.totals)) : 0;
   const leaders = match
     ? participants.filter((p) => match.totals[p.id] === maximum)
@@ -167,7 +177,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
     }
     setEntryOpen(true);
   }
-  function recordNoScore() {
+  function recordNoScore(fromEntry = false) {
     if (!match || match.status !== "active" || pending) return;
     const command: CrokinoleCommand = {
       id: crypto.randomUUID(),
@@ -183,8 +193,9 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
         match.definition.scoringMode === "nca_match_points"
           ? "NCA scoring awards one match point to each side for this tied round."
           : "Match scores stay unchanged.",
-        draft?.editingRoundId ||
-        Object.values(draft?.values ?? {}).some((v) => v !== "")
+        !fromEntry &&
+        (draft?.editingRoundId ||
+          Object.values(draft?.values ?? {}).some((v) => v !== ""))
           ? "This discards your unfinished entry or correction."
           : "",
       ]
@@ -227,18 +238,15 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
   async function saveRound() {
     if (!match || !valid || pending) return;
     setError("");
-    let excluded: string[] = [];
-    try {
-      if (editing)
-        excluded = previewCrokinoleCorrection(
-          match,
-          editing.id,
-          entries,
-        ).excludedRoundIds;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Check these scores.");
+    if (!editing && allZero) {
+      recordNoScore(true);
       return;
     }
+    if (projectionError) {
+      setError(projectionError);
+      return;
+    }
+    const excluded = correction?.excludedRoundIds ?? [];
     const high = entries.some((e) => e.rawScore > CROKINOLE_HIGH_SCORE);
     const ended = match.status !== "active";
     const submit = async () => {
@@ -267,14 +275,19 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
         window.scrollTo({ top: 0, behavior: "instant" }),
       );
     };
-    if (high || excluded.length || ended) {
+    if (high || excluded.length || ended || allZero) {
       confirm({
         title: ended
           ? "Amend this result?"
           : excluded.length
             ? "This changes when the match ends"
-            : "Check the round total",
+            : allZero
+              ? `Save zero totals for Round ${editing?.number}?`
+              : "Check the round total",
         message: [
+          allZero
+            ? `Save zero totals for every side.${match.definition.scoringMode === "nca_match_points" ? " Each side gets one match point for a tie." : ""}`
+            : "",
           high
             ? `A round total exceeds ${CROKINOLE_HIGH_SCORE}. Keep it if that matches your pieces and rules.`
             : "",
@@ -716,7 +729,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                   <button
                     className="button light"
                     disabled={pending}
-                    onClick={recordNoScore}
+                    onClick={() => recordNoScore()}
                   >
                     No Score
                   </button>
@@ -849,6 +862,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
           onClose={() => {
             if (!pending) setEntryOpen(false);
           }}
+          dismissible={!pending}
           className="crokinole-dialog crokinole-entry-dialog"
         >
           <div className="crokinole-entry-body">
@@ -870,7 +884,18 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                     {participantAvatar(p)}
                     <strong>{participantName(p)}</strong>
                   </div>
-                  <p>Match total: {match.totals[p.id]}</p>
+                  <p className="round-projection">
+                    Match total: {match.totals[p.id]}
+                    {awards && (!editing || correction) && (
+                      <strong>
+                        {" "}
+                        →{" "}
+                        {correction
+                          ? correction.totals[p.id]
+                          : match.totals[p.id] + awards[p.id]}
+                      </strong>
+                    )}
+                  </p>
                   <div className="crokinole-stepper">
                     <button
                       className="button light"
@@ -916,22 +941,30 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
                 </section>
               ))}
             </div>
-            {awards && (
-              <div className="crokinole-preview">
+            {awards && (!editing || correction) && (
+              <div className="crokinole-preview" role="status">
                 <strong>
-                  Provisional {editing ? "round points" : "score update"}
+                  {editing ? "Change to match total" : "Round points"}
                 </strong>
-                {participants.map((p) => (
-                  <p key={p.id}>
-                    <span>{participantName(p)}</span>
-                    <strong>
-                      +{awards[p.id]}
-                      {!editing
-                        ? ` → ${match.totals[p.id] + awards[p.id]}`
-                        : ""}
-                    </strong>
-                  </p>
-                ))}
+                {participants.map((p) => {
+                  const delta = correction
+                    ? correction.totals[p.id] - match.totals[p.id]
+                    : awards[p.id];
+                  return (
+                    <p key={p.id}>
+                      <span>{participantName(p)}</span>
+                      <strong>
+                        {delta > 0 ? "+" : ""}
+                        {delta}
+                      </strong>
+                    </p>
+                  );
+                })}
+                {!!correction?.excludedRoundIds.length && (
+                  <small>
+                    These totals exclude rounds after the new finish.
+                  </small>
+                )}
               </div>
             )}
             {!valid &&
@@ -987,6 +1020,7 @@ export function CrokinoleApp(props: CrokinoleAppProps) {
       {confirmation && (
         <Modal
           title={confirmation.title}
+          dismissible={!pending}
           onClose={() => {
             if (!pending) setConfirmation(null);
           }}

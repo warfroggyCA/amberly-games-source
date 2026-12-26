@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
+import { isCoordinate } from "../domain/board";
 import type { GameTurn } from "../domain/game";
 import type { Letter, Placement } from "../domain/types";
 
@@ -76,6 +77,12 @@ export function EditRecordedTurn({
       {conflictNotice}
       {placements.map((p, index) => (
         <div className="recorded-tile" key={index}>
+          <strong className="recorded-coordinate">
+            Tile {index + 1} ·{" "}
+            {isCoordinate(p.row) && isCoordinate(p.col)
+              ? String.fromCharCode(65 + p.col) + (p.row + 1)
+              : "Choose a square"}
+          </strong>
           <label>
             Row
             <input

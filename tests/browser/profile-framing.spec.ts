@@ -308,3 +308,51 @@ test("transparent photos can move below the frame edge and retain alpha when sav
     /^data:image\/png;base64,/,
   );
 });
+
+test("profile edits survive closing gestures while saving and a delayed rejection", async ({
+  page,
+}) => {
+  const { family } = await installFixture(page);
+  family.playerAccess.doug = { revision: 0, userId: family.member.userId };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let writes = 0;
+  await page.route(/\/api\/family(?:\?.*)?$/, async (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: family });
+    writes++;
+    await pending;
+    return route.fulfill({
+      status: 409,
+      json: { error: "Please review your latest profile before saving." },
+    });
+  });
+  await page.goto("/family/players");
+  await page
+    .getByRole("article", { name: "Doug", exact: true })
+    .getByRole("button", { name: "Edit profile" })
+    .click();
+  const modal = page.getByRole("dialog", { name: "Edit player profile" });
+  const name = modal.getByLabel("Real name", { exact: true });
+  await name.fill("Edited locally");
+  const save = modal.getByRole("button", { name: "Save profile" });
+  await save.click();
+  try {
+    await expect.poll(() => writes).toBe(1);
+    await expect(
+      modal.getByRole("button", { name: "Close dialog" }),
+    ).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(name).toHaveValue("Edited locally");
+  } finally {
+    release();
+  }
+  await expect(save).toBeEnabled();
+  await expect(name).toHaveValue("Edited locally");
+  await expect(modal.getByRole("alert")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal).toBeHidden();
+  expect(writes).toBe(1);
+});

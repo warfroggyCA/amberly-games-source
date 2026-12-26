@@ -159,6 +159,10 @@ for (const [count, format] of [
         await page
           .getByRole("button", { name: "Save round", exact: true })
           .click();
+        await page
+          .getByRole("dialog", { name: "No score for Round 2?" })
+          .getByRole("button", { name: "No Score", exact: true })
+          .click();
       } else {
         await page
           .getByRole("button", { name: "No Score", exact: true })
@@ -255,6 +259,16 @@ for (const scoringMode of [
     await page
       .getByRole("button", { name: "Add Round 1", exact: true })
       .click();
+    await page.getByRole("button", { name: "Save round", exact: true }).click();
+    const zero = page.getByRole("dialog", { name: "No score for Round 1?" });
+    await expect(zero).toContainText(
+      scoringMode === "nca_match_points"
+        ? "one match point to each side"
+        : "Match scores stay unchanged",
+    );
+    await expect(zero).not.toContainText("discards your unfinished entry");
+    expect(fixture.game().rounds).toHaveLength(0);
+    await zero.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByLabel("Doug round total", { exact: true }).fill("20");
     await page.getByRole("button", { name: "Save round", exact: true }).click();
     await expect(

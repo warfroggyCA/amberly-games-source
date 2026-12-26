@@ -13,6 +13,7 @@ export function Modal({
   wide = false,
   className = "",
   initialFocusRef,
+  dismissible = true,
 }: {
   title: string;
   children: ReactNode;
@@ -20,6 +21,7 @@ export function Modal({
   wide?: boolean;
   className?: string;
   initialFocusRef?: RefObject<HTMLElement | null>;
+  dismissible?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -48,12 +50,12 @@ export function Modal({
         if (event.key !== "Escape") return;
         event.stopPropagation();
         event.preventDefault();
-        onClose();
+        if (dismissible) onClose();
       }}
       onCancel={(event) => {
         event.stopPropagation();
         event.preventDefault();
-        onClose();
+        if (dismissible) onClose();
       }}
       aria-labelledby={titleId}
     >
@@ -62,6 +64,7 @@ export function Modal({
         <button
           className="icon-button"
           aria-label="Close dialog"
+          disabled={!dismissible}
           onClick={onClose}
         >
           ×

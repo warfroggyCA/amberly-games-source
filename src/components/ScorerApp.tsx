@@ -95,6 +95,13 @@ type CorrectionBasis = {
   generation?: number;
   scorerUserId?: string;
 };
+type TurnAction = CorrectionBasis & {
+  type: "pass" | "exchange" | "undo";
+  gameId: string;
+  playerId: string;
+  playerName: string;
+  turnNumber: number;
+};
 type TurnReview = {
   gameId: string;
   turn: GameTurn;
@@ -190,8 +197,7 @@ export function ScorerApp({
     | "rematch"
     | "end"
     | "assist"
-    | "exchange"
-    | "undo"
+    | TurnAction
     | "recover-clock"
     | "examples"
     | "suggestions"
@@ -297,6 +303,15 @@ export function ScorerApp({
       const current = data.games.find((g) => g.id === target.id);
       if (!current)
         throw new Error("The game could not be found. Reload to recover.");
+      if (
+        correctionBasis &&
+        "gameId" in correctionBasis &&
+        (data.activeGameId !== target.id ||
+          data.drafts[target.id]?.placements.length)
+      )
+        throw new Error(
+          "The current entry changed. Check the board before continuing.",
+        );
       if (correctionBasis && shared) {
         const access = getSnapshot().shared?.gameAccess[target.id];
         if (
@@ -305,7 +320,9 @@ export function ScorerApp({
           access?.scorerUserId !== correctionBasis.scorerUserId
         )
           throw new Error(
-            "Scorer access changed while this correction was open. Your edit is retained. Load the latest play before saving.",
+            "gameId" in correctionBasis
+              ? "Scoring access changed. Check the current turn."
+              : "Scorer access changed while this correction was open. Your edit is retained. Load the latest play before saving.",
           );
       }
       const result = applyCommand(
@@ -620,6 +637,65 @@ export function ScorerApp({
     liveContext,
   );
   const live = game?.status === "active" && !readOnly;
+  function openTurnAction(type: TurnAction["type"]) {
+    if (!game || busyRef.current || runningRef.current || readOnly || hasDraft)
+      return;
+    const undo = type === "undo";
+    const playerId = undo ? game.turns.at(-1)?.playerId : game.currentPlayerId;
+    if (!playerId) return;
+    setError(null);
+    setModal({
+      type,
+      gameId: game.id,
+      playerId,
+      playerName: nameOf(game, playerId),
+      turnNumber: game.turns.length + (undo ? 0 : 1),
+      revision: game.revision,
+      generation: correctionAccess?.generation,
+      scorerUserId: correctionAccess?.scorerUserId,
+    });
+  }
+  // Bind consent to the turn that opened the dialog, even across a remote refresh.
+  const turnAction = modal && typeof modal === "object" ? modal : null;
+  const staleAction =
+    !!turnAction &&
+    (!game ||
+      game.id !== turnAction.gameId ||
+      game.revision !== turnAction.revision ||
+      (turnAction.type === "undo"
+        ? game.turns.at(-1)?.playerId
+        : game.currentPlayerId) !== turnAction.playerId ||
+      correctionAccess?.generation !== turnAction.generation ||
+      correctionAccess?.scorerUserId !== turnAction.scorerUserId ||
+      hasDraft ||
+      buddyHeld ||
+      (readOnly && !busy));
+  const actionError = staleAction
+    ? "The game or scoring access changed. Close this window and check the current turn."
+    : (error ?? state.error);
+  function closeTurnAction() {
+    if (!busyRef.current) setModal(null);
+  }
+  async function confirmTurnAction(value: string = "") {
+    if (
+      !game ||
+      !turnAction ||
+      staleAction ||
+      busyRef.current ||
+      runningRef.current
+    )
+      return;
+    const action: Action =
+      turnAction.type === "exchange"
+        ? { type: "exchange", count: Number(value) }
+        : turnAction.type === "undo"
+          ? { type: "undo", reason: value }
+          : { type: "pass" };
+    if (await execute(action, game, turnAction)) {
+      // A final pass can open the end-of-game counts dialog during execute().
+      setModal((current) => (current === turnAction ? null : current));
+    }
+  }
   const fitGame =
     view === "Play" &&
     !!game &&
@@ -674,7 +750,7 @@ export function ScorerApp({
               !!game.assistance ||
               !live
             }
-            onClick={() => void execute({ type: "pass" })}
+            onClick={() => openTurnAction("pass")}
           >
             <TabletopIcon name="pass" />
             <span>Skip turn</span>
@@ -691,7 +767,7 @@ export function ScorerApp({
               !!game.assistance ||
               !live
             }
-            onClick={() => setModal("exchange")}
+            onClick={() => openTurnAction("exchange")}
           >
             <TabletopIcon name="exchange" />
           </button>
@@ -722,7 +798,7 @@ export function ScorerApp({
                 !game.turns.length ||
                 !!game.assistance
               }
-              onClick={() => setModal("undo")}
+              onClick={() => openTurnAction("undo")}
             >
               <TabletopIcon name="undo" />
             </button>
@@ -1709,7 +1785,7 @@ export function ScorerApp({
                         profiles={state.data.players}
                         onOfficialSearch={(query) => setOfficialQuery(query)}
                         savedDraft={state.data.drafts[game.id]}
-                        onUndo={() => setModal("undo")}
+                        onUndo={() => openTurnAction("undo")}
                         undoDisabled={
                           busy ||
                           running ||
@@ -2106,7 +2182,40 @@ export function ScorerApp({
           }}
         />
       )}
-      {modal === "exchange" && game && (
+      {turnAction?.type === "pass" && (
+        <Modal
+          title={`Skip ${turnAction.playerName}’s turn?`}
+          dismissible={!busy}
+          onClose={closeTurnAction}
+        >
+          <p>
+            Turn {turnAction.turnNumber} will score zero points. No tiles will
+            be exchanged.
+          </p>
+          {actionError && (
+            <p className="inline-message" role="alert">
+              {actionError}
+            </p>
+          )}
+          <div className="dialog-actions">
+            <button
+              className="button light"
+              disabled={busy}
+              onClick={closeTurnAction}
+            >
+              Keep playing
+            </button>
+            <button
+              className="button primary"
+              disabled={busy || running || staleAction}
+              onClick={() => void confirmTurnAction()}
+            >
+              {busy ? "Saving…" : `Skip ${turnAction.playerName}’s turn`}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {turnAction?.type === "exchange" && game && (
         <SimpleAction
           title="Exchange tiles"
           label="How many tiles?"
@@ -2116,14 +2225,11 @@ export function ScorerApp({
             game.expectedBagCount,
             game.expectedRackCounts[game.currentPlayerId],
           )}
-          busy={busy}
-          error={error}
-          onClose={() => setModal(null)}
-          onSubmit={async (value) => {
-            if (await execute({ type: "exchange", count: Number(value) }))
-              setModal(null);
-          }}
-          description="Set those tiles aside, draw the same number from the bag, then return the discards. This uses your turn and scores zero."
+          busy={busy || running || staleAction}
+          error={actionError}
+          onClose={closeTurnAction}
+          onSubmit={confirmTurnAction}
+          description={`This uses ${turnAction.playerName}’s turn and scores zero. Set those tiles aside, draw the same number from the bag, then return the discards.`}
         />
       )}
       {modal === "recover-clock" && game && (
@@ -2151,19 +2257,17 @@ export function ScorerApp({
           }}
         />
       )}
-      {modal === "undo" && (
+      {turnAction?.type === "undo" && (
         <SimpleAction
           title="Undo the last turn"
           label="Reason for the correction"
           type="text"
           initial="Entry correction"
-          busy={busy}
-          error={error}
-          onClose={() => setModal(null)}
-          onSubmit={async (reason) => {
-            if (await execute({ type: "undo", reason })) setModal(null);
-          }}
-          description="The original turn remains in the journal. Board, score, tile counts, and play order will be restored together. Reconcile the physical board and any tiles already drawn."
+          busy={busy || running || staleAction}
+          error={actionError}
+          onClose={closeTurnAction}
+          onSubmit={confirmTurnAction}
+          description={`Undo ${turnAction.playerName}’s turn ${turnAction.turnNumber}? The original stays in the journal. The board, scores and turn order will go back together. Return any tiles you drew.`}
         />
       )}
       {modal === "examples" && (

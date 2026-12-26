@@ -298,3 +298,37 @@ test("a future clock can be explicitly stopped without losing a draft, including
     fullPage: true,
   });
 });
+
+test("a pass confirmation is bound to the original player, game and scoring revision", async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  await page.goto("/family/scrabble?view=play");
+  const skip = page.getByRole("button", { name: "Skip turn", exact: true });
+  await skip.click();
+  const confirm = page.getByRole("button", {
+    name: "Skip Erin’s turn",
+    exact: true,
+  });
+  await expect(confirm).toBeEnabled();
+  const game = f.family.games[0];
+  const result = applyCommand(
+    game,
+    { id: "other-pass", type: "pass", expectedRevision: game.revision },
+    testLexicon,
+  );
+  if (!result.ok) throw Error(result.error.message);
+  f.family.games = [result.game];
+  await refresh(page);
+  await expect(confirm).toBeDisabled();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Check the current turn",
+    { ignoreCase: true },
+  );
+  await page.keyboard.press("Escape");
+  await skip.click();
+  await expect(
+    page.getByRole("dialog", { name: "Skip Doug’s turn?" }),
+  ).toBeVisible();
+  expect(f.accepted).toEqual([]);
+});

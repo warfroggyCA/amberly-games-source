@@ -267,7 +267,17 @@ export function CrokinoleSetup({
       </p>
       {players.length < count && (
         <p className="crokinole-notice">
-          Add more people in Players before starting a {count}-player game.
+          You need {count - players.length} more{" "}
+          {count - players.length === 1 ? "player" : "players"} for this setup.
+          {players.length >= 2 && !initialDefinition && (
+            <button
+              type="button"
+              className="button light"
+              onClick={() => changeCount(players.length === 3 ? 3 : 2)}
+            >
+              Play with {players.length} players
+            </button>
+          )}
         </p>
       )}
       {onAddPlayer && (

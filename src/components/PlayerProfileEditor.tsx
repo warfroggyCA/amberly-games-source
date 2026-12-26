@@ -150,6 +150,7 @@ export function PlayerProfileEditor({
         ) : (
           <span
             className="profile-photo-placeholder"
+            role="img"
             aria-label="No profile photo"
           >
             {name.trim().slice(0, 1).toUpperCase() || "?"}
@@ -286,7 +287,13 @@ export function PlayerProfileEditor({
   return onboarding ? (
     form
   ) : (
-    <Modal title="Edit player profile" onClose={onClose}>
+    <Modal
+      title="Edit player profile"
+      dismissible={!saving}
+      onClose={() => {
+        if (!savingRef.current) onClose();
+      }}
+    >
       {form}
     </Modal>
   );

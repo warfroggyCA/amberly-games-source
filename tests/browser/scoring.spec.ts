@@ -419,6 +419,9 @@ test("visible timer, pause, skip and audited earlier-play correction", async ({
   ).toBeVisible();
   await expect(page.getByLabel("Ben, 3 points", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Skip turn", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Skip Ada’s turn", exact: true })
+    .click();
   await expect(
     page.getByLabel("Ben, 3 points, current player", { exact: true }),
   ).toBeVisible();
@@ -470,4 +473,33 @@ test("automatic and deliberate placement choices survive draft reload and timer 
   await expect(
     page.getByRole("button", { name: "Begin play", exact: true }),
   ).toHaveCount(0);
+});
+
+test("a second tap on Skip cannot spend either player's turn and the last pass still reaches counts", async ({
+  page,
+}) => {
+  await startGame(page);
+  const skip = page.getByRole("button", { name: "Skip turn", exact: true });
+  const box = await skip.boundingBox();
+  if (!box) throw Error("Skip not reachable");
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.click(x, y);
+  await page.mouse.click(x, y);
+  const question = page.getByRole("dialog", { name: "Skip Ada’s turn?" });
+  if (await question.isVisible()) await page.keyboard.press("Escape");
+  await expect(
+    page.getByLabel("Ada, 0 points, current player", { exact: true }),
+  ).toBeVisible();
+  for (const name of ["Ada", "Ben", "Ada", "Ben"]) {
+    await skip.click();
+    const prompt = page.getByRole("dialog", { name: `Skip ${name}’s turn?` });
+    await prompt
+      .getByRole("button", { name: `Skip ${name}’s turn`, exact: true })
+      .click();
+    await expect(prompt).toBeHidden();
+  }
+  await expect(
+    page.getByRole("dialog", { name: "Check the table" }),
+  ).toBeVisible();
 });
