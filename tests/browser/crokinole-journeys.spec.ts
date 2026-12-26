@@ -493,3 +493,44 @@ test("interrupted entry lets the scorer exit, retry the same draft and continue"
   expect(attempts[0]).toBeTruthy();
   expect(attempts[1]).toBe(attempts[0]);
 });
+
+test("reopening an interrupted background entry confirms the same draft without recording a round", async ({
+  page,
+}) => {
+  const fixture = await installFixture(page);
+  await page.goto("/family/crokinole/new");
+  await page.getByRole("button", { name: "Start game", exact: true }).click();
+  await page.getByRole("button", { name: "Add Round 1", exact: true }).click();
+  const attempts: unknown[] = [];
+  await page.route("**/api/family/crokinole*", async (route) => {
+    const r = route.request();
+    if (r.method() === "POST") {
+      attempts.push(r.postDataJSON());
+      if (attempts.length === 1) return route.abort();
+    }
+    await route.fallback();
+  });
+  const score = page.getByLabel("Doug round total", { exact: true });
+  await score.fill("65");
+  await expect(
+    page.getByRole("button", { name: "Close to review", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  const resume = page.getByRole("button", {
+    name: "Continue entry",
+    exact: true,
+  });
+  await expect(resume).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Retry saved action" }),
+  ).toHaveCount(0);
+  await resume.click();
+  await expect(score).toHaveValue("65");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toMatchObject({
+    requestId: expect.any(String),
+    operation: { type: "save-draft", values: { doug: "65" } },
+  });
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(fixture.game().rounds).toHaveLength(0);
+});

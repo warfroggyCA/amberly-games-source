@@ -500,6 +500,7 @@ export function GymLab({
     () => () => {
       disposeWorker();
       validityWorker.current?.terminate();
+      validityWorker.current = null;
       if (timer.current) clearTimeout(timer.current);
     },
     [disposeWorker],
@@ -511,7 +512,7 @@ export function GymLab({
     let detach: (() => void) | undefined;
     const key = liveKey;
     const id = Math.random();
-    const timer = setTimeout(() => {
+    const validate = () => {
       try {
         const instance =
           validityWorker.current ??
@@ -530,7 +531,21 @@ export function GymLab({
           setLive({ key, result: null });
         };
         deadline = setTimeout(unavailable, 8000);
-        instance.onerror = unavailable;
+        instance.onerror = (event) => {
+          // A cancelled module download can reach window.onerror even though
+          // the player has a retry path here. Leave actual script errors visible.
+          if (
+            event.error == null &&
+            (!event.message ||
+              /^(NetworkError\b|Load failed\b)/i.test(event.message))
+          )
+            event.preventDefault();
+          if (cancelled && validityWorker.current === instance) {
+            instance.terminate();
+            validityWorker.current = null;
+          }
+          unavailable();
+        };
         instance.addEventListener("messageerror", unavailable);
         detach = () =>
           instance.removeEventListener("messageerror", unavailable);
@@ -564,7 +579,12 @@ export function GymLab({
         validityWorker.current = null;
         setLive({ key, result: null });
       }
-    }, 120);
+    };
+    // Start on the first tile. A deferred constructor can run after WebKit
+    // has begun navigating away. Coalesce edits once the worker is running.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (validityWorker.current) timer = setTimeout(validate, 120);
+    else validate();
     return () => {
       cancelled = true;
       clearTimeout(timer);

@@ -430,6 +430,7 @@ export function FamilyHub({
         </Modal>
       )}
       {state.pending &&
+        state.status !== "loading" &&
         !state.storageError &&
         !state.busy &&
         !state.displaced &&
@@ -678,7 +679,7 @@ export function FamilyHub({
           </div>
         ) : (
           <>
-            {gameId && state.conflicts[gameId] && (
+            {gameId && !state.pending && state.conflicts[gameId] && (
               <div className="hub-content crokinole-notice">
                 <h2>Choose the entry to keep</h2>
                 <p>
@@ -707,6 +708,7 @@ export function FamilyHub({
                       </ul>
                       <button
                         className="button light"
+                        disabled={locked}
                         onClick={() =>
                           void store
                             .resolveConflict(gameId, choice)

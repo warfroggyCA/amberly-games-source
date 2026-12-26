@@ -4,6 +4,8 @@ type Status = "invalid" | "placement" | "valid" | "pending" | "unavailable";
 declare global {
   interface Window {
     gymStatusMode: Status;
+    interruptValidity?: boolean;
+    handledValidity?: boolean;
     gymStatusReply: (mode: Status) => void;
   }
 }
@@ -62,6 +64,18 @@ async function start(page: Page) {
           return;
         }
         if (message.position) {
+          if (window.interruptValidity) {
+            window.interruptValidity = false;
+            setTimeout(() => {
+              const error = new ErrorEvent("error", {
+                message: "NetworkError: Load failed",
+                cancelable: true,
+              });
+              this.dispatchEvent(error);
+              window.handledValidity = error.defaultPrevented;
+            }, 0);
+            return;
+          }
           window.gymStatusReply = (mode) => {
             if (mode === "pending") return;
             reply({
@@ -367,4 +381,27 @@ test("edge placements, across/down and pointer cancellation keep status off the 
         .click();
     }
   }
+});
+
+test("a handled word check interruption keeps the tiles and starts a fresh check on the next edit", async ({
+  page,
+}) => {
+  await start(page);
+  await page.evaluate(() => {
+    window.interruptValidity = true;
+  });
+  await square(page, 0, 6).click();
+  await rack(page).first().click();
+  const status = page.locator(".gym-live-validity");
+  await expect(status).toHaveText(
+    "Live validation unavailable. Use Check move to retry.",
+  );
+  await expect(
+    page.getByRole("button", { name: "Check move", exact: true }),
+  ).toBeEnabled();
+  await expect(square(page, 0, 6)).toHaveClass(/is-draft/);
+  expect(await page.evaluate(() => window.handledValidity)).toBe(true);
+  await rack(page).first().click();
+  await expect(status).toContainText("Not valid yet");
+  await expect(page.locator(".gym-board .is-draft")).toHaveCount(2);
 });

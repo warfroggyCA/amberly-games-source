@@ -1132,3 +1132,250 @@ it.each(["scorer", "draft", "scores", "same"])(
       expect(s.getSnapshot().drafts.game.values.a).toBe("50");
   },
 );
+
+// A reload may land between the IndexedDB write and the first network byte.
+async function interruptDraft() {
+  const first = store();
+  await first.load("game");
+  first.setDraft("game", {
+    values: { a: "65", b: "0" },
+    editingRoundId: null,
+  });
+  await first.flush();
+  request.mockRejectedValueOnce(new Error("Connection interrupted"));
+  await expect(first.syncDraft("game")).rejects.toThrow(
+    "Connection interrupted",
+  );
+  const saved = request.mock.calls.at(-1)![1] as CrokinoleMutation;
+  expect(saved.operation.type).toBe("save-draft");
+  first.close();
+  request.mockClear();
+  return saved;
+}
+
+const restoredDraft = {
+  revision: 1,
+  baseRevision: 0,
+  generation: 1,
+  values: { a: "65", b: "0" },
+  editingRoundId: null,
+};
+
+it.each([false, true])(
+  "resumes only the interrupted draft on opening its match (already committed=%s)",
+  async (committed) => {
+    const original = await interruptDraft();
+    request
+      .mockResolvedValueOnce({
+        ...state(),
+        draft: committed ? restoredDraft : null,
+      })
+      .mockResolvedValueOnce({ draft: restoredDraft, replayed: committed });
+    const second = store();
+    await second.load("game");
+    expect(request.mock.calls.filter((c) => c[1]).map((c) => c[1])).toEqual([
+      original,
+    ]);
+    expect(second.getSnapshot()).toMatchObject({
+      pending: false,
+      busy: false,
+      storageError: false,
+      conflicts: {},
+      games: [{ rounds: [] }],
+      drafts: {
+        game: { values: restoredDraft.values, dirty: false, serverRevision: 1 },
+      },
+    });
+    await second.flush();
+    expect((await localRows()).values[0]).toMatchObject({
+      workspace: { pending: null, drafts: { game: { dirty: false } } },
+    });
+  },
+);
+
+it("retains an uncertain recovery once, then waits for explicit retry with the same ID", async () => {
+  const original = await interruptDraft();
+  request
+    .mockResolvedValueOnce(state())
+    .mockRejectedValueOnce(new Error("Still offline"));
+  const second = store();
+  await second.load("game");
+  expect(second.getSnapshot()).toMatchObject({
+    status: "ready",
+    pending: true,
+    busy: false,
+    error: "Still offline",
+    drafts: { game: { dirty: true, values: restoredDraft.values } },
+  });
+  await second.refresh("game");
+  expect(request.mock.calls.filter((c) => c[1]).map((c) => c[1])).toEqual([
+    original,
+  ]);
+  request.mockResolvedValueOnce({ draft: restoredDraft });
+  await second.retry("game");
+  expect(request.mock.calls.filter((c) => c[1]).map((c) => c[1])).toEqual([
+    original,
+    original,
+  ]);
+  expect(second.getSnapshot().pending).toBe(false);
+});
+
+it.each([
+  "history",
+  "another game",
+  "another scorer",
+  "new generation",
+  "changed scores",
+  "newer entry",
+  "paused",
+  "different family",
+] as const)(
+  "does not send a retained draft automatically on %s",
+  async (reason) => {
+    await interruptDraft();
+    const shared = state();
+    if (reason === "another scorer") shared.access.game.canScore = false;
+    if (reason === "new generation") shared.access.game.generation++;
+    if (reason === "different family")
+      shared.games[0].definition.familyId = "different";
+    if (reason === "paused") shared.creationEnabled = false;
+    if (reason === "newer entry")
+      shared.draft = { ...restoredDraft, values: { a: "45", b: "0" } };
+    if (reason === "changed scores")
+      shared.games[0] = applyCrokinoleCommand(shared.games[0], {
+        id: "round-1",
+        type: "record_round",
+        expectedRevision: 0,
+        roundId: "recorded",
+        entries: [
+          { participantId: "a", rawScore: 20 },
+          { participantId: "b", rawScore: 5 },
+        ],
+      });
+    request.mockResolvedValue(shared);
+    const second = store();
+    await second.load(
+      reason === "history"
+        ? undefined
+        : reason === "another game"
+          ? "other"
+          : "game",
+    );
+    expect(request.mock.calls.filter((c) => c[1])).toEqual([]);
+    expect(second.getSnapshot().pending).toBe(true);
+    if (reason === "newer entry") {
+      expect(second.getSnapshot().drafts.game.values.a).toBe("65");
+      expect(second.getSnapshot().conflicts.game.values.a).toBe("45");
+      await second.resolveConflict("game", "shared");
+      expect(second.getSnapshot().drafts.game.values.a).toBe("65");
+      request.mockRejectedValueOnce(
+        new FamilyRequestError("Newer draft", 409, "DRAFT_CONFLICT"),
+      );
+      await expect(second.retry("game")).rejects.toThrow("Newer draft");
+      expect(second.getSnapshot().pending).toBe(false);
+      expect(second.getSnapshot().conflicts.game.values.a).toBe("45");
+      await second.resolveConflict("game", "shared");
+      expect(second.getSnapshot().drafts.game.values.a).toBe("45");
+      expect(second.getSnapshot().conflicts.game).toBeUndefined();
+    }
+    if (reason === "another scorer")
+      expect(second.getSnapshot().drafts).toEqual({});
+  },
+);
+
+it("does not submit a pending official round during reload", async () => {
+  const s = store();
+  await s.load("game");
+  request.mockRejectedValueOnce(new Error("No reply"));
+  await expect(
+    s.command("game", {
+      id: "round-1",
+      type: "record_round",
+      expectedRevision: 0,
+      roundId: "recorded",
+      entries: [
+        { participantId: "a", rawScore: 65 },
+        { participantId: "b", rawScore: 0 },
+      ],
+    }),
+  ).rejects.toThrow("No reply");
+  s.close();
+  request.mockClear();
+  const second = store();
+  await second.load("game");
+  expect(second.getSnapshot().pending).toBe(true);
+  expect(request.mock.calls.filter((c) => c[1])).toEqual([]);
+  expect(second.getSnapshot().games[0].rounds).toHaveLength(0);
+});
+
+it("uses the selected game read after opening History and stops on scorer loss during recovery", async () => {
+  const retained = await interruptDraft();
+  const denied = state();
+  denied.access.game.canScore = false;
+  request
+    .mockResolvedValueOnce(state())
+    .mockResolvedValueOnce(state())
+    .mockRejectedValueOnce(
+      new FamilyRequestError(
+        "Scoring permission removed",
+        403,
+        "PERMISSION_DENIED",
+      ),
+    )
+    .mockResolvedValueOnce(denied);
+  const second = store();
+  await second.load();
+  expect(request.mock.calls.filter((c) => c[1])).toHaveLength(0);
+  await second.load("game");
+  expect(request.mock.calls.filter((c) => c[1]).map((c) => c[1])).toEqual([
+    retained,
+  ]);
+  expect(second.getSnapshot()).toMatchObject({
+    status: "ready",
+    accessLost: false,
+    pending: false,
+    busy: false,
+    drafts: {},
+    access: { game: { canScore: false } },
+  });
+  expect((await localRows()).values[0]).toMatchObject({
+    workspace: {
+      pending: null,
+      drafts: { game: { values: restoredDraft.values, dirty: true } },
+    },
+  });
+});
+
+it("keeps text entered after the interrupted save and waits for a decision", async () => {
+  const first = store();
+  await first.load("game");
+  first.setDraft("game", restoredDraft);
+  await first.flush();
+  let fail!: (e: Error) => void;
+  const sent = new Promise<void>((resolve) => {
+    request.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+          resolve();
+        }),
+    );
+  });
+  const saving = expect(first.syncDraft("game")).rejects.toThrow(
+    "Network interrupted",
+  );
+  await sent;
+  first.setDraft("game", { editingRoundId: null, values: { a: "70", b: "0" } });
+  await first.flush();
+  fail(new Error("Network interrupted"));
+  await saving;
+  first.close();
+  request.mockClear();
+  request.mockResolvedValueOnce({ ...state(), draft: restoredDraft });
+  const second = store();
+  await second.load("game");
+  expect(second.getSnapshot().pending).toBe(true);
+  expect(second.getSnapshot().drafts.game.values.a).toBe("70");
+  expect(second.getSnapshot().conflicts.game.values.a).toBe("65");
+  expect(request.mock.calls.filter((c) => c[1])).toHaveLength(0);
+});
