@@ -222,20 +222,40 @@ test("a brief visible visit is measured, while closing an idle tab creates no ex
     pulses.push(route.request().postDataJSON());
     return route.fulfill({ json: { accepted: true } });
   });
-  await page.clock.install();
-  await page.goto("/family");
-  await expect.poll(() => pulses.length).toBe(1);
-  await page.clock.runFor(2000);
-  await page.evaluate(() => {
+  // Let the app load while hidden. Start the measured visit only after the
+  // clock is paused so time spent waiting for a response can't extend it.
+  await page.addInitScript(() => {
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
-      get: () => "hidden",
+      value: "hidden",
     });
-    document.dispatchEvent(new Event("visibilitychange"));
   });
+  const start = Date.UTC(2026, 8, 26, 16);
+  await page.clock.install({ time: start - 60000 });
+  await page.goto("/family");
+  await expect(
+    page.getByRole("button", { name: "Open Amberly menu" }),
+  ).toBeVisible();
+  await page.clock.pauseAt(start);
+  expect(pulses).toHaveLength(0);
+  const visibility = (value: "visible" | "hidden") =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  const [first] = await Promise.all([
+    page.waitForResponse("**/api/family/usage"),
+    visibility("visible"),
+  ]);
+  await first.finished();
+  expect(pulses).toHaveLength(1);
+  await page.clock.runFor(2000);
+  await visibility("hidden");
   await expect.poll(() => pulses.length).toBe(2);
-  expect(pulses[1].activeMs).toBeGreaterThan(0);
-  expect(pulses[1].activeMs).toBeLessThanOrEqual(3000);
+  expect(pulses[1].activeMs).toBe(2000);
   await page.clock.fastForward(3600000);
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   await page.clock.runFor(5000);
