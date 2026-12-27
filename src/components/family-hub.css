@@ -43,6 +43,25 @@
   color: var(--forest);
   font-size: 16px;
 }
+.hub-all-games {
+  margin-top: 16px;
+}
+/* The mark stays inside the existing target. A late check must never move
+   game controls. The full notice in the same screen announces the update. */
+.hub-settings-tab {
+  position: relative;
+}
+.family-hub:has(.app-updates:not(.release-settings) .release-notice)
+  .hub-settings-tab::after {
+  content: "";
+  position: absolute;
+  inset: 3px -1px auto auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--theme-warm-ink, #a8570c);
+  box-shadow: 0 0 0 2px var(--paper);
+}
 .hub-navigation button[aria-current="page"] {
   border-bottom-color: var(--forest);
   font-weight: 700;

@@ -1,4 +1,5 @@
 "use client";
+import { ReleaseInfo } from "./AppRelease";
 import { useRef, useState } from "react";
 import {
   LETTER_COUNTS,
@@ -346,6 +347,7 @@ export function TileSetSettings({
               : "Sets are saved on this device."}{" "}
             Changes apply to future games.
           </p>
+          {store.mode === "local" && <ReleaseInfo />}
         </>
       )}
       {notice && (

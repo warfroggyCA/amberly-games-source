@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ReleaseInfo } from "./AppRelease";
 import { GymEntryCard } from "./GymEntryCard";
 import "./family-hub.css";
 export function LocalGameChooser() {
@@ -41,6 +42,7 @@ export function LocalGameChooser() {
           </section>
           <GymEntryCard />
         </div>
+        <ReleaseInfo />
       </main>
     </div>
   );

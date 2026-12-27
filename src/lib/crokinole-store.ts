@@ -306,6 +306,7 @@ export function createCrokinoleStore(
   familyId: string,
   userId: string,
   request = familyRequest,
+  replacingWriter?: string,
 ) {
   let state = initial();
   const serverState = state;
@@ -364,6 +365,13 @@ export function createCrokinoleStore(
         try {
           const row = read.result as Stored | undefined;
           if (claim) {
+            if (
+              replacingWriter !== undefined &&
+              (!replacingWriter || row?.owner !== replacingWriter)
+            ) {
+              displaced();
+              throw new Error("Scoring moved to another tab. Continue there.");
+            }
             try {
               workspace =
                 row !== undefined
@@ -1264,6 +1272,9 @@ export function createCrokinoleStore(
       };
     },
     getSnapshot: () => state,
+    get writerId() {
+      return owner;
+    },
     getServerSnapshot: () => serverState,
     load: (gameId?: string, cursor?: string) =>
       refresh(gameId, cursor, false, true),

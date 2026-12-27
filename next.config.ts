@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 const config: NextConfig = {
   poweredByHeader: false,
   // Only the explicit local Gym launcher supplies LAN hosts; no wildcard trust.
@@ -26,4 +28,16 @@ const config: NextConfig = {
     ];
   },
 };
-export default config;
+export default function nextConfig(phase: string): NextConfig {
+  if (phase !== PHASE_PRODUCTION_BUILD) return config;
+  // Inline exactly the bytes served by this build, even on dynamic family routes.
+  return {
+    ...config,
+    env: {
+      AMBERLY_PUBLIC_RELEASE: readFileSync(
+        "public/amberly-release.json",
+        "utf8",
+      ).trim(),
+    },
+  };
+}

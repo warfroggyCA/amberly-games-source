@@ -87,6 +87,36 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 describe("Crokinole retained workspace", () => {
+  it("a late update cannot take scoring from the next tab", async () => {
+    const first = store();
+    await first.load("game");
+    first.close();
+    const returning = () => {
+      const next = createCrokinoleStore(
+        "family",
+        "user",
+        request as typeof familyRequest,
+        first.writerId,
+      );
+      stores.push(next);
+      return next;
+    };
+    const active = returning();
+    await active.load("game");
+    expect(active.getSnapshot().status).toBe("ready");
+    active.setDraft("game", { values: { a: "35" }, editingRoundId: null });
+    await active.flush();
+    const late = returning();
+    await late.load("game");
+    expect(late.getSnapshot().displaced).toBe(true);
+    expect(late.getSnapshot().drafts).toEqual({});
+    active.setDraft("game", { values: { a: "60" }, editingRoundId: null });
+    await active.flush();
+    expect(active.getSnapshot().displaced).toBe(false);
+    const restored = store();
+    await restored.load("game");
+    expect(restored.getSnapshot().drafts.game.values).toEqual({ a: "60" });
+  });
   it.each([false, true])(
     "accepts reordered database JSON but rejects incorrect derived scores (corrupt=%s)",
     async (corrupt) => {

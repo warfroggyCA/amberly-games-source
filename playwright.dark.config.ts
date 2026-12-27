@@ -12,6 +12,7 @@ export default defineConfig({
   ],
   testMatch: [
     "**/scoring.spec.ts",
+    "**/app-release.spec.ts",
     "**/spectator.spec.ts",
     "**/crokinole-ui.spec.ts",
     "**/record-book.spec.ts",

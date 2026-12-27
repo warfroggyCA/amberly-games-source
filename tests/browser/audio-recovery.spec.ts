@@ -50,6 +50,14 @@ const counts = (page: Page) =>
     };
   });
 
+// A running AudioContext can still be decoding the recordings. The
+// secondary Mute button is also available while waiting for a gesture.
+async function expectSoundsReady(page: Page) {
+  await expect(
+    page.getByRole("button", { name: "Mute game sounds", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+}
+
 test("anonymous viewer announces interruption without covering its toolbar and recovers on a tap", async ({
   page,
 }, info) => {
@@ -76,6 +84,7 @@ test("anonymous viewer announces interruption without covering its toolbar and r
   await expect
     .poll(async () => (await counts(page)).states)
     .toEqual(["running"]);
+  await expectSoundsReady(page);
   await page.evaluate(async () => {
     await window.diagnosticAudio.contexts[0].suspend();
   });
@@ -174,9 +183,7 @@ test("native participant audio survives three rounds, interruption, closure and 
     await expect
       .poll(async () => (await counts(view)).states)
       .toEqual(["running"]);
-    await expect(
-      view.getByRole("button", { name: "Mute game sounds", exact: true }),
-    ).toHaveCount(1);
+    await expectSoundsReady(view);
   }
   const plays = [
     [
@@ -301,10 +308,7 @@ test("native participant audio survives three rounds, interruption, closure and 
   await otherContext.close();
 });
 
-test("scorer sound survives three rounds with gesture recovery and respects mute after reopening", async ({
-  page,
-}) => {
-  test.setTimeout(120000);
+async function beginScoring(page: Page) {
   await observe(page);
   await page.goto("/");
   await page.getByRole("button", { name: /New preview game/ }).click();
@@ -312,11 +316,61 @@ test("scorer sound survives three rounds with gesture recovery and respects mute
     await page.getByRole("textbox", { name: "Player name" }).fill(name);
     await page.getByRole("button", { name: "Add player", exact: true }).click();
   }
+  await page.getByLabel("Who plays first?").selectOption({ label: "Ada" });
   await page.getByRole("button", { name: "Start game", exact: true }).click();
   await page.getByRole("button", { name: "Begin play", exact: true }).click();
   await expect
     .poll(async () => (await counts(page)).states)
     .toEqual(["running"]);
+}
+
+async function recordPlay(page: Page, letters: string) {
+  await page
+    .getByRole("textbox", { name: "Type letters on the board" })
+    .pressSequentially(letters);
+  await page.getByRole("button", { name: "Review turn", exact: true }).click();
+  await page.getByRole("button", { name: /^Record \d+ points?$/ }).click();
+}
+
+test("a slow sound load never delays scoring or replays an earlier score", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/sounds/crowd.wav", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  try {
+    await beginScoring(page);
+    await page.getByTestId("cell-H8").click();
+    await recordPlay(page, "AT");
+    await expect(
+      page.getByLabel("Ada, 4 points", { exact: true }),
+    ).toBeVisible();
+    await expect(page.locator(".save-state")).toHaveText(
+      "Saved on this device",
+    );
+    await expect(
+      page.getByRole("button", { name: "Cancel loading game sounds" }),
+    ).toBeVisible();
+    expect((await counts(page)).starts).toBe(0);
+  } finally {
+    release();
+  }
+  await expectSoundsReady(page);
+  await page.getByTestId("cell-J8").click();
+  expect((await counts(page)).starts).toBe(0);
+  await recordPlay(page, "E");
+  await expect.poll(async () => (await counts(page)).starts).toBe(1);
+});
+
+test("scorer sound survives three rounds with gesture recovery and respects mute after reopening", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await beginScoring(page);
+  await expectSoundsReady(page);
   const plays = [
     ["H8", "AT"],
     ["J8", "E"],
@@ -338,13 +392,8 @@ test("scorer sound survives three rounds with gesture recovery and respects mute
     await expect
       .poll(async () => (await counts(page)).states)
       .toEqual(["running"]);
-    await page
-      .getByRole("textbox", { name: "Type letters on the board" })
-      .pressSequentially(plays[i][1]);
-    await page
-      .getByRole("button", { name: "Review turn", exact: true })
-      .click();
-    await page.getByRole("button", { name: /^Record \d+ points?$/ }).click();
+    await expectSoundsReady(page);
+    await recordPlay(page, plays[i][1]);
     await expect.poll(async () => (await counts(page)).starts).toBe(i + 1);
   }
   expect((await counts(page)).resumes).toBe(2);

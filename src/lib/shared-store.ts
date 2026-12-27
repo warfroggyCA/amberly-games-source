@@ -735,6 +735,7 @@ const initial: ScorerSnapshot = freeze({
 });
 
 export type SharedScorerStore = ScorerStore & {
+  readonly writerId: string;
   openGame: (gameId: string) => Promise<void>;
   administer: (operation: SharedOperation) => Promise<void>;
   takeOver: (
@@ -745,7 +746,10 @@ export type SharedScorerStore = ScorerStore & {
   close: () => void;
   exportWorkspace: () => void;
 };
-export function createSharedStore(userId: string): SharedScorerStore {
+export function createSharedStore(
+  userId: string,
+  replacingWriter?: string,
+): SharedScorerStore {
   let snapshot = initial;
   let creationMode: "confirmed" | "practice" = "confirmed";
   let workspace = emptyLocal();
@@ -1273,6 +1277,16 @@ export function createSharedStore(userId: string): SharedScorerStore {
         owner.onsuccess = () => {
           try {
             assertOpen();
+            if (
+              replacingWriter !== undefined &&
+              (!record(owner.result) ||
+                !replacingWriter ||
+                owner.result.writerId !== replacingWriter)
+            ) {
+              displaced();
+              tx.abort();
+              return;
+            }
             takingOver = owner.result !== undefined;
             if (takingOver) {
               if (
@@ -1522,6 +1536,7 @@ export function createSharedStore(userId: string): SharedScorerStore {
     });
   const store: SharedScorerStore = {
     mode: "shared",
+    writerId,
     getSnapshot: () => snapshot,
     getServerSnapshot: () => initial,
     subscribe(listener) {

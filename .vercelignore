@@ -1,5 +1,6 @@
 node_modules/
 .next/
+public/amberly-release.json
 .git/
 .env*
 .vercel/

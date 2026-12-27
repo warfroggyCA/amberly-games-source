@@ -2,7 +2,21 @@
 
 The public app is **Amberly Games** at https://amberly-games.vercel.app/family.
 
-## Combined family release candidate — December 26
+## App version and safe update candidate
+
+Settings and game menus identify the installed build and show the notes for it.
+A separate check reads public build information. The update action is limited
+to idle home screens and family Settings. No database, account, hosting setting
+or dependency change is required. See [workflow 55](family-game-workflows.md)
+and the [release checks](releasing.md#version-and-update-checks). Confirm live
+status against the protected commit, deployment and canonical version file.
+
+## Combined family release — December 26
+
+The combined release reached the canonical address at 15:48 UTC on December 26
+with [merge 64d1783e](https://github.com/warfroggyCA/amberly-games-source/commit/64d1783e8a13c776bb0a3d17a144e08920419eb6)
+and READY deployment `dpl_AyKhLsiByB57VvqEQoZQxYGdA72J`. That client predates
+the in-app version display.
 
 The [workflow map](family-game-workflows.md) covers Gym history and recovery,
 shared entry, both scorers, viewer links, Word Buddy, coaching, final results

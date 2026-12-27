@@ -1,4 +1,8 @@
 "use client";
+import { AppUpdates, ReleaseInfo } from "./AppRelease";
+import { showFamilyScreen } from "./family-navigation";
+import { updateHold } from "../lib/app-release";
+import { rememberWriters } from "../lib/update-return";
 import { LeadStandings } from "./LeadStandings";
 import { HistoryGameReplay } from "./HistoryGameReplay";
 import { HistoryParticipants } from "./HistoryParticipants";
@@ -119,6 +123,8 @@ function scrabbleProgress(g: SharedState["games"][number]) {
 
 export function FamilyHub({
   gymEnabled = false,
+  replacingWriter,
+  workspaceBusy,
   sharedStore,
   shared,
   userId,
@@ -129,6 +135,8 @@ export function FamilyHub({
   signOutGuardRef,
 }: {
   gymEnabled?: boolean;
+  replacingWriter?: string;
+  workspaceBusy?: boolean;
   sharedStore: SharedScorerStore;
   shared: SharedState;
   userId: string;
@@ -156,7 +164,12 @@ export function FamilyHub({
       initialLeadLoadClaimed.current = false;
   }, [pathname, standingsDestination]);
   const [store] = useState(() =>
-    createCrokinoleStore(shared.family.id, userId),
+    createCrokinoleStore(
+      shared.family.id,
+      userId,
+      familyRequest,
+      replacingWriter,
+    ),
   );
   const state = useSyncExternalStore(
     store.subscribe,
@@ -262,7 +275,8 @@ export function FamilyHub({
     try {
       await store.flush();
       setMenu(false);
-      router.push(path);
+      if (path === "/gym-lab?from=family") router.push(path);
+      else showFamilyScreen(path);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Save your entry before leaving.",
@@ -301,7 +315,7 @@ export function FamilyHub({
     setError("");
     try {
       await store.mutate({ ...action.operation, reason: reason.trim() });
-      if (action.goHome) router.push("/family");
+      if (action.goHome) showFamilyScreen("/family");
       setAction(null);
     } catch (e) {
       setError(
@@ -323,16 +337,19 @@ export function FamilyHub({
   }
   async function openSummary(summary: GameSummary) {
     if (summary.gameType === "crokinole")
-      return navigate(`/family/crokinole/${summary.id}`);
+      return navigate(`/family/crokinole/${encodeURIComponent(summary.id)}`);
     try {
       await store.flush();
       await sharedStore.openGame(summary.id);
-      router.push("/family/scrabble?view=play");
+      showFamilyScreen("/family/scrabble?view=play");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not open this game.");
     }
   }
   async function download() {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setWorking(true);
     try {
       await store.flush();
       const data = await familyRequest<unknown>(
@@ -350,6 +367,9 @@ export function FamilyHub({
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not export history.");
+    } finally {
+      actionLock.current = false;
+      setWorking(false);
     }
   }
   async function recoverDevice() {
@@ -550,6 +570,37 @@ export function FamilyHub({
         g.status === "active" &&
         state.access[g.definition.id]?.scorerUserId === userId,
     ) ?? visibleGames.find((g) => g.status === "active");
+  function updates(screen: "home" | "settings") {
+    const busy =
+      workspaceBusy ||
+      working ||
+      error ||
+      menu ||
+      newGameConfirm ||
+      recoverConfirm ||
+      showDefaults ||
+      equipment ||
+      action;
+    const expected = screen === "settings" ? "/family/settings" : "/family";
+    if (pathname !== expected) return null;
+    return (
+      <AppUpdates
+        key={screen}
+        screen={screen}
+        hold={busy ? "checking" : updateHold(sharedStore.getSnapshot(), state)}
+        prepare={() =>
+          !busy &&
+          !actionLock.current &&
+          location.pathname === expected &&
+          !updateHold(sharedStore.getSnapshot(), store.getSnapshot()) &&
+          rememberWriters({
+            scrabble: sharedStore.writerId,
+            crokinole: store.writerId,
+          })
+        }
+      />
+    );
+  }
   return (
     <div className={`family-hub${gameId ? " hub-in-game" : ""}`}>
       <AmberlyHeader
@@ -652,6 +703,7 @@ export function FamilyHub({
               Sign out
             </button>
           </div>
+          <ReleaseInfo />
         </Modal>
       )}
       <div className="hub-recovery">{commonRecovery}</div>
@@ -800,7 +852,9 @@ export function FamilyHub({
                         paletteRevision: state.palette!.revision,
                       },
                 );
-                router.push(`/family/crokinole/${definition.id}`);
+                showFamilyScreen(
+                  `/family/crokinole/${encodeURIComponent(definition.id)}`,
+                );
               }}
               onCommand={(command) =>
                 store.command(gameId!, command, reviewKey)
@@ -1047,17 +1101,24 @@ export function FamilyHub({
             private word checks or rack.
           </p>
           <h2>History</h2>
-          <button
-            className="button light"
-            onClick={() => void navigate("/family/records")}
-          >
-            Open Record Book
-          </button>
-          {hasPermission(shared.member, "exportHistory") && (
-            <button className="button light" onClick={() => void download()}>
-              Export shared history
+          <div className="hub-settings">
+            <button
+              className="button light"
+              onClick={() => void navigate("/family/records")}
+            >
+              Open Record Book
             </button>
-          )}
+            {hasPermission(shared.member, "exportHistory") && (
+              <button
+                className="button light"
+                disabled={working}
+                onClick={() => void download()}
+              >
+                Export shared history
+              </button>
+            )}
+          </div>
+          {updates("settings")}
         </main>
       ) : (
         <main className="hub-content">
@@ -1173,7 +1234,7 @@ export function FamilyHub({
                     aria-describedby="crokinole-current"
                     onClick={() =>
                       void navigate(
-                        `/family/crokinole/${resumeCroke.definition.id}`,
+                        `/family/crokinole/${encodeURIComponent(resumeCroke.definition.id)}`,
                       )
                     }
                   >
@@ -1256,7 +1317,7 @@ export function FamilyHub({
             </section>
           )}
           <button
-            className="button light"
+            className="button light hub-all-games"
             onClick={() => void navigate("/family/history")}
           >
             All saved games
@@ -1270,7 +1331,9 @@ export function FamilyHub({
                     <button
                       className="hub-recent-game"
                       onClick={() =>
-                        void navigate(`/family/crokinole/${g.definition.id}`)
+                        void navigate(
+                          `/family/crokinole/${encodeURIComponent(g.definition.id)}`,
+                        )
                       }
                     >
                       <strong>{crokinoleTable(g)}</strong>
@@ -1330,6 +1393,7 @@ export function FamilyHub({
               )}
             </>
           )}
+          {updates("home")}
         </main>
       )}
       {equipment === "tiles" && (
@@ -1483,7 +1547,6 @@ function HubHistory({
   players: SharedState["players"];
   onOpen: (summary: GameSummary) => Promise<void>;
 }) {
-  const router = useRouter();
   const search = useSearchParams();
   const replayId = search.get("replay");
   const requestedStandings = search.get("standings");
@@ -1511,8 +1574,8 @@ function HubHistory({
     return () => cancelAnimationFrame(frame);
   }, [replayId]);
   function closeReplay() {
-    if (returnPosition.current) router.back();
-    else router.replace("/family/history", { scroll: false });
+    if (returnPosition.current) window.history.back();
+    else showFamilyScreen("/family/history", { replace: true, scroll: false });
   }
   const [filter, setFilter] = useState("");
   const [player, setPlayer] = useState("");
@@ -1800,11 +1863,9 @@ function HubHistory({
                           y: window.scrollY,
                           button: event.currentTarget,
                         };
-                        router.push(
+                        showFamilyScreen(
                           `/family/history?replay=${encodeURIComponent(g.id)}`,
-                          { scroll: false },
                         );
-                        window.scrollTo({ top: 0, behavior: "instant" });
                       }}
                     >
                       Replay
