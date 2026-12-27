@@ -452,6 +452,18 @@ test("Crokinole protects round entry on court, in Settings and back at home", as
     return route.fulfill({ json: future });
   });
   const count = navigationCounter(page);
+  // An old client's RSC navigation could hit a new server build, which
+  // Next handles by replacing the document. The family layout already owns
+  // every screen, including the transition from setup to a new table.
+  let serverNavigations = 0;
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname.startsWith("/family") &&
+      (request.headers().rsc === "1" || url.searchParams.has("_rsc"))
+    )
+      serverNavigations++;
+  });
   await page.goto("/family/crokinole/new");
   await button(page, "Start game").click();
   await button(page, "Add Round 1").click();
@@ -465,6 +477,10 @@ test("Crokinole protects round entry on court, in Settings and back at home", as
   await expect(page.getByText("Update available")).toBeVisible();
   await expect(review(page)).toHaveCount(0);
   await expect(reload(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(button(page, "Continue entry")).toBeVisible();
+  await page.goForward();
+  await expect(page.getByText("Update available")).toBeVisible();
   await button(page, "Games").click();
   await button(page, "Resume game").click();
   await button(page, "Continue entry").click();
@@ -472,6 +488,7 @@ test("Crokinole protects round entry on court, in Settings and back at home", as
     page.getByLabel("Doug round total", { exact: true }),
   ).toHaveValue("25");
   expect(count()).toBe(1);
+  expect(serverNavigations).toBe(0);
   expect(reads).toBe(1);
 });
 

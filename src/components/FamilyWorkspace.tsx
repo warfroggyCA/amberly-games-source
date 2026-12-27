@@ -2,7 +2,8 @@
 import { AccessUsageReport } from "./AccessUsageReport";
 import { useUsageTracking } from "../lib/use-usage-tracking";
 import { usageArea } from "../lib/access-usage";
-import { useRouter, usePathname } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { showFamilyScreen } from "./family-navigation";
 import { PlayerOnboarding } from "./PlayerOnboarding";
 import { FamilyHub } from "./FamilyHub";
 import { hasPermission } from "../lib/member-permissions";
@@ -34,7 +35,6 @@ export function FamilyWorkspace({
   hubEnabled: boolean;
   gymEnabled: boolean;
 }) {
-  const router = useRouter();
   const path = usePathname();
   const [returning] = useState(returningWriters);
   const [store] = useState(() =>
@@ -266,8 +266,7 @@ export function FamilyWorkspace({
         store={store}
         onSignOut={() => void signOut()}
         onComplete={() => {
-          router.replace("/family");
-          window.scrollTo({ top: 0, behavior: "instant" });
+          showFamilyScreen("/family", { replace: true });
           requestAnimationFrame(() =>
             document
               .querySelector<HTMLElement>(".hub-content h1")
@@ -300,8 +299,8 @@ export function FamilyWorkspace({
       key={`${view}-${newGame}`}
       initialView={view}
       initialNewGame={newGame}
-      onHome={hubEnabled ? () => router.push("/family") : undefined}
-      onNavigate={hubEnabled ? (path) => router.push(path) : undefined}
+      onHome={hubEnabled ? () => showFamilyScreen("/family") : undefined}
+      onNavigate={hubEnabled ? showFamilyScreen : undefined}
       store={store}
       onManagePlayerAccess={(playerId) => {
         setAdminPlayerId(playerId);

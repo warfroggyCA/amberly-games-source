@@ -1,5 +1,6 @@
 "use client";
 import { AppUpdates, ReleaseInfo } from "./AppRelease";
+import { showFamilyScreen } from "./family-navigation";
 import { updateHold } from "../lib/app-release";
 import { rememberWriters } from "../lib/update-return";
 import { LeadStandings } from "./LeadStandings";
@@ -274,7 +275,8 @@ export function FamilyHub({
     try {
       await store.flush();
       setMenu(false);
-      router.push(path);
+      if (path === "/gym-lab?from=family") router.push(path);
+      else showFamilyScreen(path);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Save your entry before leaving.",
@@ -313,7 +315,7 @@ export function FamilyHub({
     setError("");
     try {
       await store.mutate({ ...action.operation, reason: reason.trim() });
-      if (action.goHome) router.push("/family");
+      if (action.goHome) showFamilyScreen("/family");
       setAction(null);
     } catch (e) {
       setError(
@@ -335,11 +337,11 @@ export function FamilyHub({
   }
   async function openSummary(summary: GameSummary) {
     if (summary.gameType === "crokinole")
-      return navigate(`/family/crokinole/${summary.id}`);
+      return navigate(`/family/crokinole/${encodeURIComponent(summary.id)}`);
     try {
       await store.flush();
       await sharedStore.openGame(summary.id);
-      router.push("/family/scrabble?view=play");
+      showFamilyScreen("/family/scrabble?view=play");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not open this game.");
     }
@@ -850,7 +852,9 @@ export function FamilyHub({
                         paletteRevision: state.palette!.revision,
                       },
                 );
-                router.push(`/family/crokinole/${definition.id}`);
+                showFamilyScreen(
+                  `/family/crokinole/${encodeURIComponent(definition.id)}`,
+                );
               }}
               onCommand={(command) =>
                 store.command(gameId!, command, reviewKey)
@@ -1230,7 +1234,7 @@ export function FamilyHub({
                     aria-describedby="crokinole-current"
                     onClick={() =>
                       void navigate(
-                        `/family/crokinole/${resumeCroke.definition.id}`,
+                        `/family/crokinole/${encodeURIComponent(resumeCroke.definition.id)}`,
                       )
                     }
                   >
@@ -1327,7 +1331,9 @@ export function FamilyHub({
                     <button
                       className="hub-recent-game"
                       onClick={() =>
-                        void navigate(`/family/crokinole/${g.definition.id}`)
+                        void navigate(
+                          `/family/crokinole/${encodeURIComponent(g.definition.id)}`,
+                        )
                       }
                     >
                       <strong>{crokinoleTable(g)}</strong>
@@ -1541,7 +1547,6 @@ function HubHistory({
   players: SharedState["players"];
   onOpen: (summary: GameSummary) => Promise<void>;
 }) {
-  const router = useRouter();
   const search = useSearchParams();
   const replayId = search.get("replay");
   const requestedStandings = search.get("standings");
@@ -1569,8 +1574,8 @@ function HubHistory({
     return () => cancelAnimationFrame(frame);
   }, [replayId]);
   function closeReplay() {
-    if (returnPosition.current) router.back();
-    else router.replace("/family/history", { scroll: false });
+    if (returnPosition.current) window.history.back();
+    else showFamilyScreen("/family/history", { replace: true, scroll: false });
   }
   const [filter, setFilter] = useState("");
   const [player, setPlayer] = useState("");
@@ -1858,11 +1863,9 @@ function HubHistory({
                           y: window.scrollY,
                           button: event.currentTarget,
                         };
-                        router.push(
+                        showFamilyScreen(
                           `/family/history?replay=${encodeURIComponent(g.id)}`,
-                          { scroll: false },
                         );
-                        window.scrollTo({ top: 0, behavior: "instant" });
                       }}
                     >
                       Replay
