@@ -1,4 +1,5 @@
 "use client";
+import { ReleaseInfo } from "./AppRelease";
 import { terminateWorker } from "../lib/terminate-worker";
 import { countLabel, pointsLabel, unitLabel } from "../lib/score-labels";
 import { useUsageTracking } from "../lib/use-usage-tracking";
@@ -2365,6 +2366,7 @@ export function GymLab({
             >
               Use device motion setting
             </button>
+            <ReleaseInfo />
           </Modal>
         )}
         {dragPreview && dragTile && (

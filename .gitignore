@@ -10,6 +10,7 @@ test-results/
 data/lexicons/
 docs/OSPD5.txt
 src/lib/generated/
+public/amberly-release.json
 .DS_Store
 
 .playwright-cli/

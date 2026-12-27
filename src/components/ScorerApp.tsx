@@ -1,4 +1,6 @@
 "use client";
+import { AppUpdates, ReleaseInfo } from "./AppRelease";
+import { updateHold } from "../lib/app-release";
 import { countLabel, pointsLabel } from "../lib/score-labels";
 import { familyResultLabel } from "../lib/family-record-book";
 import { GameReplay } from "./GameReplay";
@@ -1153,6 +1155,7 @@ export function ScorerApp({
               )}
             </div>
           )}
+          <ReleaseInfo />
         </Modal>
       )
     );
@@ -1672,6 +1675,33 @@ export function ScorerApp({
                   onReplay={replayFromList}
                   renderItem={renderGameItem}
                 />
+                {shared ? (
+                  <ReleaseInfo />
+                ) : (
+                  <AppUpdates
+                    screen="home"
+                    hold={
+                      busy ||
+                      running ||
+                      modal ||
+                      draftWrite.active ||
+                      editingPlayer ||
+                      turnReview ||
+                      officialQuery !== null ||
+                      error ||
+                      leaveWithDraft ||
+                      replayGameId
+                        ? "checking"
+                        : updateHold(state)
+                    }
+                    prepare={() =>
+                      location.pathname === "/" &&
+                      !busyRef.current &&
+                      !runningRef.current &&
+                      !updateHold(store.getSnapshot())
+                    }
+                  />
+                )}
               </>
             )}
             {view === "Players" && (

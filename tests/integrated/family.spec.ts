@@ -401,6 +401,73 @@ test("real invitation/profile, persisted scoring, final history, and reduced per
   }
 });
 
+test("a confirmed update keeps both completed games, their journals and the signed-in account", async ({
+  page,
+}) => {
+  // Use both results from the first journey. Only the later release stamp is
+  // intercepted. API routes, browser storage, auth cookies and PostgreSQL are real.
+  const history = async () => {
+    const scrabble = await page.request.get("/api/family", {
+      headers: ownerHeaders,
+    });
+    expect(scrabble.ok()).toBe(true);
+    const family = await scrabble.json();
+    expect(family.member.userId).toBe(identities.owner.id);
+    expect(
+      family.games.some(
+        (g: GameState) => g.status === "finalized" && g.events.length > 0,
+      ),
+    ).toBe(true);
+    const response = await page.request.get("/api/family/crokinole", {
+      headers: ownerHeaders,
+    });
+    expect(response.ok()).toBe(true);
+    const games = (await response.json()).games;
+    expect(games.some((g: { rounds: unknown[] }) => g.rounds.length > 0)).toBe(
+      true,
+    );
+    return { crokinole: games, scrabble: family.games };
+  };
+  await signIn(page, identities.owner.email);
+  await expect(
+    page.getByRole("heading", { name: "What are we playing?" }),
+  ).toBeVisible();
+  const before = await history();
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      request.method() !== "GET" &&
+      path.startsWith("/api/") &&
+      path !== "/api/family/usage"
+    )
+      writes.push(path);
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByText("You’re up to date.")).toBeVisible();
+  let checks = 0;
+  await page.route("**/amberly-release.json", (route) => {
+    if (++checks > 2) return route.continue();
+    return route.fulfill({
+      json: { build: "01234567", builtAt: "2099-02-01T05:00:00.000Z" },
+    });
+  });
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await page.getByRole("button", { name: "Review update" }).click();
+  const returned = page.waitForEvent("domcontentloaded");
+  await page.getByRole("button", { name: "Reload and update" }).click();
+  await returned;
+  await expect(page.getByText("You’re up to date.")).toBeVisible();
+  expect(checks).toBe(3);
+  expect(await history()).toEqual(before);
+  expect(writes).toEqual([]);
+  await page.getByRole("button", { name: "Games", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Recent Crokinole games" }),
+  ).toBeVisible();
+  await expect(page.getByText(/Scoring moved/)).toHaveCount(0);
+});
+
 test("Word Buddy compiled availability protects creation and normal private promotion through real routes", async ({
   page,
 }, info) => {

@@ -214,6 +214,27 @@ afterEach(() => {
 });
 
 describe("shared draft integrity and ownership", () => {
+  it("replaces only this tab's writer after an update, even without notifications", async () => {
+    deliverOwnershipMessages = false;
+    const first = create();
+    await first.load();
+    first.close();
+    const next = createSharedStore(userId, first.writerId);
+    stores.push(next);
+    await next.load();
+    expect(next.getSnapshot().status).toBe("ready");
+    await next.update((data) => ({ ...data, drafts: { "game-1": draft() } }));
+    const checkpoint = await stored();
+
+    const stale = createSharedStore(userId, first.writerId);
+    stores.push(stale);
+    await expect(stale.load()).rejects.toThrow();
+    expect(stale.getSnapshot().scoringElsewhere).toBe(true);
+    expect(await stored()).toEqual(checkpoint);
+    await next.update((data) => ({ ...data, drafts: {} }));
+    expect(next.getSnapshot().scoringElsewhere).toBeFalsy();
+    expect(sent()).toHaveLength(0);
+  });
   it("reuses authenticated resources, fetches only a changed game, and recovers from a missing cache value", async () => {
     let remote = state();
     fetchMock.mockImplementation((_path, init) =>

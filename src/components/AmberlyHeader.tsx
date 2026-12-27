@@ -72,7 +72,13 @@ export function AmberlyNavigation({
       ).map(([path, label, icon]) => (
         <button
           key={path}
-          className={variant === "menu" ? "button light" : undefined}
+          className={
+            variant === "menu"
+              ? "button light"
+              : path === "/family/settings"
+                ? "hub-settings-tab"
+                : undefined
+          }
           aria-current={current === path ? "page" : undefined}
           onClick={() => onNavigate(path)}
         >

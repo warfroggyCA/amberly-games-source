@@ -1,4 +1,7 @@
 "use client";
+import { AppUpdates, ReleaseInfo } from "./AppRelease";
+import { updateHold } from "../lib/app-release";
+import { rememberWriters } from "../lib/update-return";
 import { LeadStandings } from "./LeadStandings";
 import { HistoryGameReplay } from "./HistoryGameReplay";
 import { HistoryParticipants } from "./HistoryParticipants";
@@ -119,6 +122,8 @@ function scrabbleProgress(g: SharedState["games"][number]) {
 
 export function FamilyHub({
   gymEnabled = false,
+  replacingWriter,
+  workspaceBusy,
   sharedStore,
   shared,
   userId,
@@ -129,6 +134,8 @@ export function FamilyHub({
   signOutGuardRef,
 }: {
   gymEnabled?: boolean;
+  replacingWriter?: string;
+  workspaceBusy?: boolean;
   sharedStore: SharedScorerStore;
   shared: SharedState;
   userId: string;
@@ -156,7 +163,12 @@ export function FamilyHub({
       initialLeadLoadClaimed.current = false;
   }, [pathname, standingsDestination]);
   const [store] = useState(() =>
-    createCrokinoleStore(shared.family.id, userId),
+    createCrokinoleStore(
+      shared.family.id,
+      userId,
+      familyRequest,
+      replacingWriter,
+    ),
   );
   const state = useSyncExternalStore(
     store.subscribe,
@@ -333,6 +345,9 @@ export function FamilyHub({
     }
   }
   async function download() {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setWorking(true);
     try {
       await store.flush();
       const data = await familyRequest<unknown>(
@@ -350,6 +365,9 @@ export function FamilyHub({
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not export history.");
+    } finally {
+      actionLock.current = false;
+      setWorking(false);
     }
   }
   async function recoverDevice() {
@@ -550,6 +568,37 @@ export function FamilyHub({
         g.status === "active" &&
         state.access[g.definition.id]?.scorerUserId === userId,
     ) ?? visibleGames.find((g) => g.status === "active");
+  function updates(screen: "home" | "settings") {
+    const busy =
+      workspaceBusy ||
+      working ||
+      error ||
+      menu ||
+      newGameConfirm ||
+      recoverConfirm ||
+      showDefaults ||
+      equipment ||
+      action;
+    const expected = screen === "settings" ? "/family/settings" : "/family";
+    if (pathname !== expected) return null;
+    return (
+      <AppUpdates
+        key={screen}
+        screen={screen}
+        hold={busy ? "checking" : updateHold(sharedStore.getSnapshot(), state)}
+        prepare={() =>
+          !busy &&
+          !actionLock.current &&
+          location.pathname === expected &&
+          !updateHold(sharedStore.getSnapshot(), store.getSnapshot()) &&
+          rememberWriters({
+            scrabble: sharedStore.writerId,
+            crokinole: store.writerId,
+          })
+        }
+      />
+    );
+  }
   return (
     <div className={`family-hub${gameId ? " hub-in-game" : ""}`}>
       <AmberlyHeader
@@ -652,6 +701,7 @@ export function FamilyHub({
               Sign out
             </button>
           </div>
+          <ReleaseInfo />
         </Modal>
       )}
       <div className="hub-recovery">{commonRecovery}</div>
@@ -1047,17 +1097,24 @@ export function FamilyHub({
             private word checks or rack.
           </p>
           <h2>History</h2>
-          <button
-            className="button light"
-            onClick={() => void navigate("/family/records")}
-          >
-            Open Record Book
-          </button>
-          {hasPermission(shared.member, "exportHistory") && (
-            <button className="button light" onClick={() => void download()}>
-              Export shared history
+          <div className="hub-settings">
+            <button
+              className="button light"
+              onClick={() => void navigate("/family/records")}
+            >
+              Open Record Book
             </button>
-          )}
+            {hasPermission(shared.member, "exportHistory") && (
+              <button
+                className="button light"
+                disabled={working}
+                onClick={() => void download()}
+              >
+                Export shared history
+              </button>
+            )}
+          </div>
+          {updates("settings")}
         </main>
       ) : (
         <main className="hub-content">
@@ -1256,7 +1313,7 @@ export function FamilyHub({
             </section>
           )}
           <button
-            className="button light"
+            className="button light hub-all-games"
             onClick={() => void navigate("/family/history")}
           >
             All saved games
@@ -1330,6 +1387,7 @@ export function FamilyHub({
               )}
             </>
           )}
+          {updates("home")}
         </main>
       )}
       {equipment === "tiles" && (

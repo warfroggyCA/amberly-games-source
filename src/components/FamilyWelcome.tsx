@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { ReleaseInfo } from "./AppRelease";
 import { PlayTiles } from "./PlayTiles";
 import { BrandWordmark } from "./BrandWordmark";
 import "./family-access.css";
@@ -46,6 +47,7 @@ export function FamilyWelcome({
           <Link href="/" prefetch={false} className="family-access-back">
             ← Games on this device
           </Link>
+          {!loading && !profile && <ReleaseInfo />}
         </footer>
       </div>
     </main>

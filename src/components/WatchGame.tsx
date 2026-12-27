@@ -1,4 +1,5 @@
 "use client";
+import { ReleaseInfo } from "./AppRelease";
 import { useEffect, useRef, useState } from "react";
 import { useGameSounds } from "./useGameSounds";
 import dynamic from "next/dynamic";
@@ -298,6 +299,7 @@ export function WatchGame() {
             <TabletopIcon name="home" />
             Home
           </a>
+          <ReleaseInfo />
         </Modal>
       )}
     </div>

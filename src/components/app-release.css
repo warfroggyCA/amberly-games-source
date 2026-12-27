@@ -1,0 +1,165 @@
+.release-info,
+.release-version,
+.release-check,
+.release-actions,
+.release-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-width: 0;
+}
+.app-updates,
+.release-info {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  text-align: left;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.app-updates > .release-info,
+.family-access-footer .release-info {
+  margin-top: 0;
+  padding-top: 0;
+  border: 0;
+}
+.release-settings {
+  padding-top: 0;
+}
+.family-access-footer {
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.family-access-footer .release-info,
+.family-access-footer .release-version {
+  justify-content: center;
+}
+.family-access-footer .release-info {
+  max-width: 420px;
+}
+.release-version {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  gap: 2px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.release-version bdi {
+  font-family: ui-monospace, monospace;
+}
+.release-info details {
+  min-width: 0;
+}
+.release-info summary,
+.app-updates .text-button {
+  min-height: 44px;
+  color: var(--forest);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-underline-offset: 4px;
+  touch-action: manipulation;
+}
+.release-info summary {
+  padding: 11px 0;
+  line-height: 1.45;
+  width: fit-content;
+}
+.release-info summary:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.release-info summary:hover {
+  text-decoration: underline;
+}
+.release-info ul {
+  margin: 0 0 8px;
+  padding-left: 1.25em;
+  max-width: 56ch;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-align: left;
+}
+.release-info li + li {
+  margin-top: 6px;
+}
+.release-info li::marker {
+  color: var(--theme-warm-ink, #77541d);
+}
+.release-check {
+  font-size: 0.9375rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.release-notice {
+  background: var(--theme-warm-surface, #fff3d6);
+  border-left: 4px solid var(--theme-warm-ink, #946527);
+  border-radius: 4px 12px 12px 4px;
+  padding: 16px;
+  margin-bottom: 12px;
+  max-width: 42rem;
+  gap: 12px 20px;
+  justify-content: space-between;
+}
+.release-notice strong {
+  font:
+    600 1.25rem/1.3 Georgia,
+    serif;
+}
+.release-notice p {
+  margin: 4px 0 0;
+  font-size: 1rem;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.release-actions {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.release-review .modal-heading {
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.release-review .modal-heading h2 {
+  font-size: 1.5rem;
+  line-height: 1.15;
+  margin: 0;
+  text-wrap: balance;
+}
+.release-review .icon-button {
+  flex: 0 0 44px;
+  height: 44px;
+}
+.release-review .release-version {
+  margin: 0 0 16px;
+}
+.release-review p {
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.release-review p:empty {
+  display: none;
+}
+.release-review .dialog-actions {
+  flex-wrap: wrap;
+  align-items: stretch;
+  margin-top: 16px;
+  padding-top: 16px;
+}
+.release-review .dialog-actions .button {
+  font-size: 0.9375rem;
+  flex: 1 1 auto;
+  min-width: min(6rem, 100%);
+  padding-inline: 12px;
+}
+.release-actions > .text-button {
+  min-width: 52px;
+}
+.release-review .button,
+.release-actions .button {
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

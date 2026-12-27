@@ -11,6 +11,7 @@ import { DeletePracticeGame } from "./DeletePracticeGame";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FamilyUser } from "./FamilyAccess";
 import { FamilyWelcome } from "./FamilyWelcome";
+import { clearUpdateReturn, returningWriters } from "../lib/update-return";
 import { ScorerApp } from "./ScorerApp";
 import { Modal } from "./Modal";
 import { GameWatchLink } from "./GameWatchLink";
@@ -35,7 +36,10 @@ export function FamilyWorkspace({
 }) {
   const router = useRouter();
   const path = usePathname();
-  const [store] = useState(() => createSharedStore(user.id));
+  const [returning] = useState(returningWriters);
+  const [store] = useState(() =>
+    createSharedStore(user.id, returning?.scrabble),
+  );
   const state = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
@@ -59,8 +63,9 @@ export function FamilyWorkspace({
   const hubSignOutGuard = useRef<(() => Promise<void>) | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
+    if (returning) clearUpdateReturn();
     void store.load().catch(() => {});
-  }, [store]);
+  }, [store, returning]);
   // Strict Mode immediately remounts effects; a real unmount also retires the
   // writer so navigation does not leave a hidden owner or listeners behind.
   useEffect(() => {
@@ -436,6 +441,10 @@ export function FamilyWorkspace({
       {hubEnabled ? (
         <FamilyHub
           gymEnabled={gymEnabled}
+          replacingWriter={returning?.crokinole}
+          workspaceBusy={
+            working || admin || !!quitTarget || usageOpen || !!error
+          }
           signOutGuardRef={hubSignOutGuard}
           sharedStore={store}
           shared={state.shared!}
