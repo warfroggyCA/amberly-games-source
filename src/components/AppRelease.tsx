@@ -42,8 +42,9 @@ export function ReleaseInfo() {
             reloads for an update on its own.
           </li>
           <li>
-            Also new in Scrabble, you’ll see whose turn you’re skipping before a
-            pass is recorded.
+            Scrabble keeps the tiles in view while you type. If the keyboard
+            leaves too little room, the board closes the keyboard and keeps your
+            word.
           </li>
         </ul>
       </details>
@@ -53,7 +54,8 @@ export function ReleaseInfo() {
 
 const held: Record<NonNullable<UpdateHold>, string> = {
   game: "A game is still in progress. Keep playing and update when it’s finished.",
-  draft: "You have a draft. Come back after you’ve saved your entry.",
+  draft:
+    "You have an unfinished entry. Return to the game to finish it. You can update after the game ends.",
   saving: "Keep this tab open until your saves are confirmed.",
   checking: "Wait until Amberly has checked your games and connection.",
 };
@@ -145,11 +147,13 @@ function UpdateActions({
   useLayoutEffect(() => {
     document.addEventListener("visibilitychange", close);
     window.addEventListener("pagehide", close);
+    window.addEventListener("blur", close);
     window.addEventListener("popstate", close);
     return () => {
       attempt.current = null;
       document.removeEventListener("visibilitychange", close);
       window.removeEventListener("pagehide", close);
+      window.removeEventListener("blur", close);
       window.removeEventListener("popstate", close);
     };
   }, []);

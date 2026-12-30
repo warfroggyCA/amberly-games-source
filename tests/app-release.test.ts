@@ -215,6 +215,13 @@ describe("a one-time, per-tab update return", () => {
   const writers = { scrabble: "one", crokinole: "two" };
   afterEach(() => vi.unstubAllGlobals());
   it("checks a stored pair, allows strict-mode reads, clears it on mount", () => {
+    const history = {
+      state: { route: "settings" },
+      replaceState(next: { route: string }) {
+        this.state = next;
+      },
+    };
+    vi.stubGlobal("history", history);
     const storage = new Map<string, string>();
     vi.stubGlobal("sessionStorage", {
       setItem: storage.set.bind(storage),
@@ -226,9 +233,34 @@ describe("a one-time, per-tab update return", () => {
     expect([...storage.values()]).toEqual([JSON.stringify(writers)]);
     expect(returningWriters()).toEqual(writers);
     expect(returningWriters()).toEqual(writers);
-    storage.set([...storage.keys()][0], "{");
+    expect(history.state).toEqual({
+      route: "settings",
+      amberlyUpdateReturn: true,
+    });
+    const marker = [...storage.keys()][0];
+    storage.clear();
+    expect(returningWriters()).toEqual({ scrabble: "", crokinole: "" });
+    storage.set(marker, "{");
     expect(returningWriters()).toEqual({ scrabble: "", crokinole: "" });
     clearUpdateReturn();
+    expect(history.state).toEqual({ route: "settings" });
+    expect(returningWriters()).toBeNull();
+  });
+  it("refuses to navigate if the independent history marker cannot be written", () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      setItem: storage.set.bind(storage),
+      getItem: (key: string) => storage.get(key) ?? null,
+      removeItem: storage.delete.bind(storage),
+    });
+    vi.stubGlobal("history", {
+      state: null,
+      replaceState() {
+        throw Error("blocked");
+      },
+    });
+    expect(rememberWriters(writers)).toBe(false);
+    expect(storage.size).toBe(0);
     expect(returningWriters()).toBeNull();
   });
   it("blocks reload when the guard cannot be stored or verified", () => {

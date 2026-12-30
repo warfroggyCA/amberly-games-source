@@ -249,6 +249,9 @@ test("losing the page or pressing back cancels a slow reload, then a failed conf
     document.dispatchEvent(new Event("visibilitychange")),
   );
   await expect(dialog(page)).toHaveCount(0);
+  await review(page).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(dialog(page)).toHaveCount(0);
   expect(count()).toBe(1);
   expect(reads).toBe(4);
 });
@@ -374,50 +377,69 @@ test("a late game invalidates an update even while confirmation is in flight", a
   expect(count()).toBe(1);
 });
 
-test("another tab scoring during the reload keeps ownership and a real draft", async ({
-  page,
-  context,
-}) => {
-  await installFixture(page);
-  await page.route("**" + stamp, (route) => route.fulfill({ json: future }));
-  const second = await context.newPage();
-  await installFixture(second);
-  await second.route("**/api/family/usage", (route) =>
-    route.fulfill({ status: 204 }),
-  );
-  await page.bringToFront();
-  await page.goto("/family/settings");
-  await review(page).click();
-  const returning = latch(),
-    gate = latch();
-  await page.route("**/family/settings", async (route) => {
-    if (route.request().isNavigationRequest()) {
-      returning.release();
-      await gate.ready;
+for (const fault of ["normal", "missing", "blocked"]) {
+  test(`another tab scoring during the reload keeps ownership and a real draft (${fault})`, async ({
+    page,
+    context,
+  }) => {
+    await installFixture(page);
+    await page.route("**" + stamp, (route) => route.fulfill({ json: future }));
+    const second = await context.newPage();
+    await installFixture(second);
+    await second.route("**/api/family/usage", (route) =>
+      route.fulfill({ status: 204 }),
+    );
+    await page.bringToFront();
+    await page.goto("/family/settings");
+    await review(page).click();
+    if (fault !== "normal") {
+      // Only the new document loses its marker. The old one verifies it first.
+      await page.addInitScript((failure) => {
+        const read = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (key) {
+          if (this === sessionStorage && key === "amberly.update-return.v1") {
+            if (failure === "blocked")
+              throw new DOMException("Blocked", "SecurityError");
+            return null;
+          }
+          return read.call(this, key);
+        };
+      }, fault);
     }
-    await route.continue();
+    const returning = latch(),
+      gate = latch();
+    await page.route("**/family/settings", async (route) => {
+      if (route.request().isNavigationRequest()) {
+        returning.release();
+        await gate.ready;
+      }
+      await route.continue();
+    });
+    await reload(page).click({ noWaitAfter: true });
+    await returning.ready;
+    try {
+      await second.goto("/family/crokinole/new");
+      await button(second, "Start game").click();
+      await button(second, "Add Round 1").click();
+      await second.getByLabel("Doug round total", { exact: true }).fill("25");
+      await button(second, "Keep draft & close").click();
+    } finally {
+      gate.release();
+    }
+    await expect(
+      page.getByRole("heading", { name: "Scoring moved to another tab" }),
+    ).toBeVisible();
+    await second.bringToFront();
+    await button(second, "Continue entry").click();
+    await expect(
+      second.getByLabel("Doug round total", { exact: true }),
+    ).toHaveValue("25");
+    await expect(second.getByText(/Scoring moved/)).toHaveCount(0);
+    expect(
+      await page.evaluate(() => history.state?.amberlyUpdateReturn),
+    ).toBeUndefined();
   });
-  await reload(page).click({ noWaitAfter: true });
-  await returning.ready;
-  try {
-    await second.goto("/family/crokinole/new");
-    await button(second, "Start game").click();
-    await button(second, "Add Round 1").click();
-    await second.getByLabel("Doug round total", { exact: true }).fill("25");
-    await button(second, "Keep draft & close").click();
-  } finally {
-    gate.release();
-  }
-  await expect(
-    page.getByRole("heading", { name: "Scoring moved to another tab" }),
-  ).toBeVisible();
-  await second.bringToFront();
-  await button(second, "Continue entry").click();
-  await expect(
-    second.getByLabel("Doug round total", { exact: true }),
-  ).toHaveValue("25");
-  await expect(second.getByText(/Scoring moved/)).toHaveCount(0);
-});
+}
 
 test("an unavailable session store cannot drop this page or silently replace a writer", async ({
   page,
@@ -475,6 +497,7 @@ test("Crokinole protects round entry on court, in Settings and back at home", as
   expect(reads).toBe(0);
   await menu.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByText("Update available")).toBeVisible();
+  await expect(page.getByText(/unfinished entry/)).toBeVisible();
   await expect(review(page)).toHaveCount(0);
   await expect(reload(page)).toHaveCount(0);
   await page.goBack();
@@ -545,8 +568,8 @@ test("signed-out, Gym, Scrabble, and guest menus can identify the build without 
   );
   await page.goto("/family");
   await expect(
-    page.locator(".family-access-footer .release-version"),
-  ).toBeVisible();
+    page.locator(".family-access-header .release-version"),
+  ).toBeInViewport({ ratio: 1 });
   await page.goto("/gym-lab");
   await button(page, "Settings").click();
   await expect(

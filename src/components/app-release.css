@@ -19,7 +19,7 @@
   overflow-wrap: anywhere;
 }
 .app-updates > .release-info,
-.family-access-footer .release-info {
+.family-access-header .release-info {
   margin-top: 0;
   padding-top: 0;
   border: 0;
@@ -32,11 +32,11 @@
   align-items: center;
   gap: 4px;
 }
-.family-access-footer .release-info,
-.family-access-footer .release-version {
+.family-access-header .release-info,
+.family-access-header .release-version {
   justify-content: center;
 }
-.family-access-footer .release-info {
+.family-access-header .release-info {
   max-width: 420px;
 }
 .release-version {

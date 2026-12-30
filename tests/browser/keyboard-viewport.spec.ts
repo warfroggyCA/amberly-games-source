@@ -33,9 +33,11 @@ test("software keyboard keeps the edited tiles and review above its edge through
     .pressSequentially("DOG");
   const review = page.getByRole("button", { name: "Review turn", exact: true });
 
-  // Model iOS's smaller visual viewport, not a smaller layout viewport. These
-  // browser checks do not substitute for installed-iPhone keyboard acceptance.
+  // Exercise both a resized layout and a smaller visual viewport. Also
+  // verify on Safari with its own keyboard and toolbars.
   for (const layout of [
+    { name: "both-resize", width: 390, height: 396, visible: 396, top: 0 },
+    { name: "both-rotate", width: 844, height: 184, visible: 184, top: 0 },
     { name: "portrait", width: 390, height: 844, visible: 450, top: 0 },
     { name: "portrait-panned", width: 390, height: 844, visible: 450, top: 70 },
     { name: "landscape", width: 844, height: 390, visible: 190, top: 0 },

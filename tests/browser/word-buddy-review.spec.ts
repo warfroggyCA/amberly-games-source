@@ -84,6 +84,65 @@ async function confirmation(page: Page) {
     .click();
 }
 
+test("an update losing session access cannot end a private test in the scoring tab", async ({
+  page,
+  context,
+}) => {
+  await installFixture(page);
+  await page.route("**/amberly-release.json", (route) =>
+    route.fulfill({
+      json: { build: "cafe9876", builtAt: "2098-03-03T00:00:00.000Z" },
+    }),
+  );
+  await page.goto("/family/settings");
+  await page.getByRole("button", { name: "Review update" }).click();
+  await page.addInitScript(() => {
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (this === sessionStorage)
+        throw new DOMException("Unavailable", "SecurityError");
+      return get.call(this, key);
+    };
+  });
+  const waiting = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  await page.route("**/family/settings", async (route) => {
+    if (route.request().isNavigationRequest()) {
+      waiting.resolve();
+      await resume.promise;
+    }
+    await route.continue();
+  });
+  await page
+    .getByRole("button", { name: "Reload and update" })
+    .click({ noWaitAfter: true });
+  await waiting.promise;
+  const scorer = await context.newPage();
+  try {
+    await setup(scorer);
+    await confirmation(scorer);
+    await scorer.getByRole("button", { name: "Keep testing" }).click();
+    await expect(
+      scorer.locator(".word-buddy-private .square.fresh"),
+    ).toHaveCount(3);
+  } finally {
+    resume.resolve();
+  }
+  await expect(
+    page.getByRole("heading", { name: "Scoring moved to another tab" }),
+  ).toBeVisible();
+  await scorer.bringToFront();
+  await expect(scorer.locator(".word-buddy-private .square.fresh")).toHaveCount(
+    3,
+  );
+  await scorer
+    .getByRole("button", { name: "Use this play", exact: true })
+    .click();
+  await expect(
+    scorer.getByRole("button", { name: "Share as live draft" }),
+  ).toBeVisible();
+});
+
 test("independent: private board letters never enter persistence or requests", async ({
   page,
 }) => {
