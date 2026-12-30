@@ -26,10 +26,11 @@ export function DraftConflictNotice({
       className="draft-conflict-notice"
       aria-label="Retained Scrabble draft"
     >
-      <h2>This game changed on another device</h2>
+      <h2>{pending ? "Check the last turn" : "The saved board has changed"}</h2>
       <p>
-        Your unrecorded tiles are kept below. The board shows the latest saved
-        game. Review it before discarding this draft and entering a new play.
+        {pending
+          ? "Your move may already be saved. Choose Retry saved action to check. Your tiles are kept below."
+          : "Compare the tiles below with the latest saved board before discarding this draft or entering a new play."}
       </p>
       <ul aria-label="Retained tiles">
         {draft.placements.map(({ row, col, tile }) => (
@@ -39,11 +40,6 @@ export function DraftConflictNotice({
           </li>
         ))}
       </ul>
-      {pending && (
-        <p>
-          Confirm the interrupted save first. It may already include this entry.
-        </p>
-      )}
       {error && (
         <p className="error-banner" role="alert">
           {error}

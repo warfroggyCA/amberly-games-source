@@ -22,8 +22,10 @@
 .family-access-header {
   width: 100%;
   display: flex;
-  justify-content: center;
-  padding: 12px 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
 }
 .family-access .family-access-brand {
   font-size: clamp(22px, 4.8vw, 28px);
@@ -32,7 +34,7 @@
 .family-access-card {
   width: min(100%, 420px);
   margin: auto 0;
-  padding: 48px 0 32px;
+  padding: clamp(12px, 4vh, 36px) 0 16px;
   text-align: center;
 }
 .family-welcome-caption {

@@ -314,8 +314,36 @@ export function BoardEditor({
     if (!shell || !viewport) return;
     let frame = 0;
     let dimensions = "";
+    // Safari can resize both viewports by the same amount. Remember the
+    // unobstructed height separately for portrait and landscape.
+    const heights = new Map<number, number>();
+    let dismiss = 0;
     const measure = () => {
       if (viewport.scale !== 1) return;
+      const width = window.innerWidth;
+      const editing = document.activeElement === input.current;
+      const baseline = heights.get(width) ?? window.innerHeight;
+      const resized =
+        editing &&
+        (baseline - viewport.height > 120 ||
+          (width > 520 &&
+            viewport.height < 300 &&
+            viewport.height < width / 2));
+      const keyboard = window.innerHeight - viewport.height > 120 || resized;
+      clearTimeout(dismiss);
+      // With Safari's landscape toolbars there may be no space at all.
+      // End keyboard input after rotation settles, leaving the draft intact.
+      if (editing && viewport.height < 150) {
+        dismiss = window.setTimeout(() => {
+          if (viewport.height < 150 && viewport.scale === 1)
+            input.current?.blur();
+        }, 350);
+      }
+      if (!viewport.height || !width) return;
+      if (!keyboard && !editing) {
+        if (heights.size > 8) heights.clear();
+        heights.set(width, window.innerHeight);
+      }
       document.body.style.setProperty(
         "--usable-game-height",
         `${viewport.height}px`,
@@ -324,10 +352,7 @@ export function BoardEditor({
         "--usable-game-top",
         `${viewport.offsetTop}px`,
       );
-      shell.classList.toggle(
-        "keyboard-open",
-        window.innerHeight - viewport.height > 120,
-      );
+      shell.classList.toggle("keyboard-open", keyboard);
       const nextDimensions = `${viewport.width}:${viewport.height}:${viewport.offsetTop}`;
       if (nextDimensions !== dimensions) {
         dimensions = nextDimensions;
@@ -342,7 +367,13 @@ export function BoardEditor({
     viewport.addEventListener("resize", measure);
     viewport.addEventListener("scroll", measure);
     window.addEventListener("resize", measure);
+    const field = input.current;
+    field?.addEventListener("focus", measure);
+    field?.addEventListener("blur", measure);
     return () => {
+      clearTimeout(dismiss);
+      field?.removeEventListener("focus", measure);
+      field?.removeEventListener("blur", measure);
       cancelAnimationFrame(frame);
       viewport.removeEventListener("resize", measure);
       viewport.removeEventListener("scroll", measure);

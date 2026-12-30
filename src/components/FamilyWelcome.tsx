@@ -31,6 +31,7 @@ export function FamilyWelcome({
           >
             <BrandWordmark />
           </Link>
+          {!loading && !profile && <ReleaseInfo />}
         </header>
         <section
           className="family-access-card"
@@ -47,7 +48,6 @@ export function FamilyWelcome({
           <Link href="/" prefetch={false} className="family-access-back">
             ← Games on this device
           </Link>
-          {!loading && !profile && <ReleaseInfo />}
         </footer>
       </div>
     </main>
